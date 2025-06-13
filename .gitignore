@@ -8,8 +8,8 @@ env/
 .virtualenv/
 .env
 
-.idea/           # JetBrains IDEs
-.vscode/         # Visual Studio Code
+.idea/
+.vscode/
 *.sublime-workspace
 *.sublime-project
 
@@ -35,6 +35,6 @@ nosetests.xml
 pytest_cache/
 *.log
 
-*.swp          # Vim swap files
-*.bak          # Backup files
-*.tmp          # Temporary files
+*.swp
+*.bak
+*.tmp

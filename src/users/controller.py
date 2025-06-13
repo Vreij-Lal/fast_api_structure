@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from src.database.core import SessionLocal
 from src.users.service import (
     create_user, get_all_users,
     get_user_by_id, update_user, delete_user
 )
-from src.users.models import UserIn, UserOut
+from src.users.models import UserIn
+from src.utils.response import make_response
 from typing import Annotated
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -18,38 +20,72 @@ def get_db():
         db.close()
 
 
-@router.post("/", response_model=UserOut, status_code=201)
+@router.post("/")
 def api_create_user(data: UserIn, db: Annotated[Session, Depends(get_db)]):
+    user = create_user(db, data)
+    return JSONResponse(
+        status_code=201,
+        content=make_response(
+            data=user,
+            status=201,
+            message="User created successfully."
+        )
+    )
 
-    return create_user(db, data)
 
-
-@router.get("/", response_model=list[UserOut])
+@router.get("/")
 def api_get_all(db: Annotated[Session, Depends(get_db)]):
+    users = get_all_users(db)
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            data=users,
+            status=200,
+            message="Users fetched successfully."
+        )
+    )
 
-    return get_all_users(db)
 
-
-@router.get("/{user_id}", response_model=UserOut)
+@router.get("/{user_id}")
 def api_get_one(user_id: int, db: Annotated[Session, Depends(get_db)]):
-
     user = get_user_by_id(db, user_id)
     if not user:
-        raise HTTPException(404, "Not found")
-    return user
+        raise HTTPException(404, detail="Not found")
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            data=user,
+            status=200,
+            message="User fetched successfully."
+        )
+    )
 
 
-@router.put("/{user_id}", response_model=UserOut)
+@router.put("/{user_id}")
 def api_update_user(user_id: int, data: UserIn, db: Annotated[Session, Depends(get_db)]):
-
     user = update_user(db, user_id, data)
     if not user:
-        raise HTTPException(404, "Not found")
-    return user
+        raise HTTPException(404, detail="Not found")
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            data=user,
+            status=200,
+            message="User updated successfully."
+        )
+    )
 
 
-@router.delete("/{user_id}", status_code=204)
+@router.delete("/{user_id}")
 def api_delete_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
-    
-    if not delete_user(db, user_id):
-        raise HTTPException(404, "Not found")
+    success = delete_user(db, user_id)
+    if not success:
+        raise HTTPException(404, detail="Not found")
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            data=[],
+            status=200,
+            message="User deleted successfully."
+        )
+    )
