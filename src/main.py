@@ -9,7 +9,7 @@ app.include_router(user_router)
 @app.on_event("startup")
 def apply_migrations():
     with engine.connect() as connection:
-        migration_sql = open("src/sql/db_migration.sql").read()
+        migration_sql = open("src/sql/migrations/db_migration.sql").read()
         connection.execute(text(migration_sql))
 
 @app.get("/")
