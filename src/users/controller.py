@@ -6,7 +6,7 @@ from src.users.service import (
     create_user, get_all_users,
     get_user_by_id, update_user, delete_user
 )
-from src.users.models import UserIn
+from src.users.models import UserIn, UserOut
 from src.utils.response import make_response
 from typing import Annotated
 
@@ -20,7 +20,7 @@ def get_db():
         db.close()
 
 
-@router.post("/")
+@router.post("/", response_model=UserOut)
 def api_create_user(data: UserIn, db: Annotated[Session, Depends(get_db)]):
     user = create_user(db, data)
     return JSONResponse(
@@ -33,7 +33,7 @@ def api_create_user(data: UserIn, db: Annotated[Session, Depends(get_db)]):
     )
 
 
-@router.get("/")
+@router.get("/", response_model=list[UserOut])
 def api_get_all(db: Annotated[Session, Depends(get_db)]):
     users = get_all_users(db)
     return JSONResponse(
@@ -46,7 +46,7 @@ def api_get_all(db: Annotated[Session, Depends(get_db)]):
     )
 
 
-@router.get("/{user_id}")
+@router.get("/{user_id}", response_model=UserOut)
 def api_get_one(user_id: int, db: Annotated[Session, Depends(get_db)]):
     user = get_user_by_id(db, user_id)
     if not user:
@@ -61,7 +61,7 @@ def api_get_one(user_id: int, db: Annotated[Session, Depends(get_db)]):
     )
 
 
-@router.put("/{user_id}")
+@router.put("/{user_id}", response_model=UserOut)
 def api_update_user(user_id: int, data: UserIn, db: Annotated[Session, Depends(get_db)]):
     user = update_user(db, user_id, data)
     if not user:
