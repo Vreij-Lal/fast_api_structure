@@ -11,7 +11,7 @@ from src.users.service import (
     get_user_by_id, update_user, delete_user
 )
 from src.users.models import UserIn, UserOut
-from src.utils.response import make_response
+from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
 
 router = APIRouter(prefix="/users", tags=["users"])
