@@ -7,7 +7,8 @@ def create_user(session: Session, data: UserIn) -> UserOut:
     stmt = text(load_sql("users/create_user.sql"))
     row = session.execute(stmt, data.dict()).first()
     session.commit()
-    return UserOut(**row._mapping)
+    last_id = session.execute('SELECT LAST_INSERT_ID()').scalar()
+    return get_user_by_id(session, last_id)
 
 def get_all_users(session: Session) -> list[UserOut]:
     stmt = text(load_sql("users/get_all_users.sql"))
@@ -22,12 +23,12 @@ def get_user_by_id(session: Session, user_id: int) -> UserOut | None:
 def update_user(session: Session, user_id: int, data: UserIn) -> UserOut | None:
     params = data.dict(); params["user_id"] = user_id
     stmt = text(load_sql("users/update_user.sql"))
-    row = session.execute(stmt, params).first()
+    session.execute(stmt, params)
     session.commit()
-    return UserOut(**row._mapping) if row else None
+    return get_user_by_id(session, user_id)
 
 def delete_user(session: Session, user_id: int) -> bool:
     stmt = text(load_sql("users/delete_user.sql"))
-    row = session.execute(stmt, {"user_id": user_id}).first()
+    result = session.execute(stmt, {"user_id": user_id})
     session.commit()
-    return bool(row)
+    return result.rowcount > 0
