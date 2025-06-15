@@ -3,12 +3,28 @@ from sqlalchemy import text
 from src.database.core import load_sql
 from src.users.models import UserIn, UserOut
 
+'''
 def create_user(session: Session, data: UserIn) -> UserOut:
     stmt = text(load_sql("users/create_user.sql"))
     session.execute(stmt, data.dict())
     session.commit()
-    last_id = session.execute('SELECT LAST_INSERT_ID()').scalar()
+    last_id = session.execute(text('SELECT LAST_INSERT_ID()')).scalar()
+    print("DEBUG: last_id =", last_id)
     return get_user_by_id(session, last_id)
+'''
+
+def create_user(session: Session, data: UserIn) -> UserOut:
+    stmt = text(load_sql("users/create_user.sql"))
+    session.execute(stmt, data.dict())
+    session.commit()
+
+    last_id = session.execute(text("SELECT LAST_INSERT_ID()")).scalar()
+    print("DEBUG: last_id =", last_id)
+
+    user = get_user_by_id(session, last_id)
+    print("DEBUG: user fetched =", user)
+
+    return user
 
 def get_all_users(session: Session) -> list[UserOut]:
     stmt = text(load_sql("users/get_all_users.sql"))
