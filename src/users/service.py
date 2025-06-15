@@ -5,7 +5,7 @@ from src.users.models import UserIn, UserOut
 
 def create_user(session: Session, data: UserIn) -> UserOut:
     stmt = text(load_sql("users/create_user.sql"))
-    row = session.execute(stmt, data.dict()).first()
+    session.execute(stmt, data.dict())
     session.commit()
     last_id = session.execute('SELECT LAST_INSERT_ID()').scalar()
     return get_user_by_id(session, last_id)
