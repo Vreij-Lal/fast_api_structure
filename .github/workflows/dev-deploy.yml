@@ -43,35 +43,33 @@ jobs:
               docker rm fastapi-demo || true
             fi
 
-            # Ensure Docker Compose plugin is available (optional safety)
+            # Ensure Docker Compose plugin is installed
             if ! docker compose version &>/dev/null; then
-              echo "⚠️ Docker Compose v2 not found, installing plugin..."
+              echo "🧩 Installing Docker Compose plugin..."
               apt update && apt install -y docker-compose-plugin
             fi
 
-            # Clone the repo statically if not exists
+            # Clone the specific repo/branch if not already cloned
             if [ ! -d /opt/fastapi-logging ]; then
-              echo "📁 Cloning Daman-Markets/fast_api_structure..."
+              echo "📁 Cloning fast_api_structure from Daman-Markets (dev branch)..."
               git clone --branch dev https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
             fi
 
             cd /opt/fastapi-logging
 
-            echo "🔄 Syncing latest dev code..."
+            echo "🔄 Pulling latest dev code..."
             git fetch origin dev
             git reset --hard origin/dev
 
             echo "📦 Pulling Docker images..."
             docker compose pull
 
-            echo "🛠️ Rebuilding and starting full stack..."
+            echo "🔧 Rebuilding and starting the stack..."
             docker compose down
             docker compose up -d --build
 
             echo "✅ Running containers:"
             docker ps
 
-            echo "🧪 FastAPI health check:"
-            curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
-
-            echo "🌐 Grafana should be available at: http://${{ secrets.SSH_HOST }}:3000"
+            echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
+            echo "📊 Grafana: http://${{ secrets.SSH_HOST }}:3000"
