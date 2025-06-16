@@ -1,14 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from typing import Annotated
+
 from src.database.core import SessionLocal
 from src.users.service import (
     create_user, get_all_users,
     get_user_by_id, update_user, delete_user
 )
-from src.users.models import UserIn
-from src.utils.response import make_response
-from typing import Annotated
+from src.users.models import UserIn, UserOut
+from src.utils.response_builder import make_response
+from src.utils.response_models import GenericResponse
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -20,33 +22,33 @@ def get_db():
         db.close()
 
 
-@router.post("/")
+@router.post("/", response_model=GenericResponse[UserOut])
 def api_create_user(data: UserIn, db: Annotated[Session, Depends(get_db)]):
     user = create_user(db, data)
     return JSONResponse(
         status_code=201,
         content=make_response(
-            data=user,
+            data=user.model_dump(),
             status=201,
             message="User created successfully."
         )
     )
 
 
-@router.get("/")
+@router.get("/", response_model=GenericResponse[list[UserOut]])
 def api_get_all(db: Annotated[Session, Depends(get_db)]):
     users = get_all_users(db)
     return JSONResponse(
         status_code=200,
         content=make_response(
-            data=users,
+            data=[user.model_dump() for user in users],
             status=200,
             message="Users fetched successfully."
         )
     )
 
 
-@router.get("/{user_id}")
+@router.get("/{user_id}", response_model=GenericResponse[UserOut])
 def api_get_one(user_id: int, db: Annotated[Session, Depends(get_db)]):
     user = get_user_by_id(db, user_id)
     if not user:
@@ -54,14 +56,14 @@ def api_get_one(user_id: int, db: Annotated[Session, Depends(get_db)]):
     return JSONResponse(
         status_code=200,
         content=make_response(
-            data=user,
+            data=user.model_dump(),
             status=200,
             message="User fetched successfully."
         )
     )
 
 
-@router.put("/{user_id}")
+@router.put("/{user_id}", response_model=GenericResponse[UserOut])
 def api_update_user(user_id: int, data: UserIn, db: Annotated[Session, Depends(get_db)]):
     user = update_user(db, user_id, data)
     if not user:
@@ -69,14 +71,14 @@ def api_update_user(user_id: int, data: UserIn, db: Annotated[Session, Depends(g
     return JSONResponse(
         status_code=200,
         content=make_response(
-            data=user,
+            data=user.model_dump(),
             status=200,
             message="User updated successfully."
         )
     )
 
 
-@router.delete("/{user_id}")
+@router.delete("/{user_id}", response_model=GenericResponse[None])
 def api_delete_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
     success = delete_user(db, user_id)
     if not success:
@@ -84,7 +86,7 @@ def api_delete_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
     return JSONResponse(
         status_code=200,
         content=make_response(
-            data=[],
+            data=None,
             status=200,
             message="User deleted successfully."
         )
