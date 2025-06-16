@@ -15,12 +15,14 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and push
+
+      - name: Build and push FastAPI image
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest  # optional: tag with dev-latest for clarity
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
+
   deploy-via-ssh:
     needs: docker-build-push
     runs-on: ubuntu-latest
@@ -34,6 +36,13 @@ jobs:
           script: |
             echo "🚀 Connecting to server..."
 
+            # Stop and remove any old standalone container
+            if [ "$(docker ps -aq -f name=fastapi-demo)" ]; then
+              echo "🧹 Removing old standalone container..."
+              docker stop fastapi-demo || true
+              docker rm fastapi-demo || true
+            fi
+
             # Clone or update the repo on the server
             if [ ! -d /opt/fastapi-logging ]; then
               git clone https://github.com/${{ github.repository }} /opt/fastapi-logging
@@ -41,74 +50,21 @@ jobs:
 
             cd /opt/fastapi-logging
 
-            # Reset and pull the latest dev branch
+            echo "🔄 Pulling latest code from dev branch..."
             git fetch origin dev
             git reset --hard origin/dev
 
-            echo "📦 Pulling latest Docker images..."
+            echo "📦 Pulling latest Docker images (FastAPI and services)..."
             docker compose pull
 
-            echo "🔧 Starting services with Docker Compose..."
+            echo "🛠️ Rebuilding and starting full stack..."
+            docker compose down
             docker compose up -d --build
 
-            echo "✅ Services running:"
+            echo "✅ Current running containers:"
             docker ps
 
-            echo "📡 Health check FastAPI..."
+            echo "🧪 Checking FastAPI health..."
             curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
 
-            echo "🌐 Grafana: http://<YOUR_SERVER_IP>:3000"
-
-#  deploy-via-ssh:
-#    needs: docker-build-push
-#    runs-on: ubuntu-latest
-#    steps:
-#      - name: Deploy via SSH
-#        uses: appleboy/ssh-action@v1.0.0
-#        with:
-#          host: ${{ secrets.SSH_HOST }}
-#          username: ${{ secrets.SSH_USER }}
-#          key: ${{ secrets.SSH_PRIVATE_KEY }}
-#          script: |
-#            # Verify Docker is running
-#            docker ps
-#
-#            # Install MySQL client if not already installed
-#            if ! command -v mysql &> /dev/null; then
-#              sudo apt-get update && sudo apt-get install -y mysql-client
-#            fi
-#
-#            # Health check MySQL BEFORE deploying
-#            echo "Running MySQL health check..."
-#            mysql --host=${{ secrets.MYSQL_HOST }} \
-#                  --user=${{ secrets.MYSQL_USER }} \
-#                  --password=${{ secrets.MYSQL_PASSWORD }} \
-#                  --port=3306 \
-#                  ${{ secrets.MYSQL_DATABASE }} \
-#                  -e "SELECT 1;"
-#
-#            echo "MySQL is reachable."
-#
-#            # Stop and remove old container if exists
-#            if [ "$(docker ps -aq -f name=fastapi-demo)" ]; then
-#              docker stop fastapi-demo
-#              docker rm fastapi-demo
-#            fi
-#
-#            # Pull the new image
-#            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
-#
-#            # Run new container with DATABASE_URL injected
-#            docker run -d \
-#              --name fastapi-demo \
-#             -p 8000:8000 \
-#             --restart unless-stopped \
-#            -e DATABASE_URL=${{ secrets.DATABASE_URL }} \
-#              ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
-#
-#            # Health check app
-#            echo "Waiting for container to start..."
-#            sleep 10
-#            docker ps
-#            curl -s http://localhost:8000 || echo "Health check failed but continuing"
-#            echo "🚀 Deployment successful!"
+            echo "🌐 Grafana should be available at: http://${{ secrets.SSH_HOST }}:3000"
