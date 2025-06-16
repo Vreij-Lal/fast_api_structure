@@ -49,7 +49,19 @@ jobs:
               apt update && apt install -y docker-compose-plugin
             fi
 
-            # Clone the specific repo/branch if not already cloned
+            # Ensure Git is installed
+            if ! command -v git &>/dev/null; then
+              echo "📦 Installing Git..."
+              apt update && apt install -y git
+            fi
+
+            # Clean empty folder if exists
+            if [ -d /opt/fastapi-logging ] && [ -z "$(ls -A /opt/fastapi-logging)" ]; then
+              echo "🧹 Cleaning empty /opt/fastapi-logging..."
+              rm -rf /opt/fastapi-logging
+            fi
+
+            # Clone the repo if not already present
             if [ ! -d /opt/fastapi-logging ]; then
               echo "📁 Cloning fast_api_structure from Daman-Markets (dev branch)..."
               git clone --branch dev https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
@@ -61,15 +73,24 @@ jobs:
             git fetch origin dev
             git reset --hard origin/dev
 
+            # Check if docker-compose.yml exists
+            if [ ! -f docker-compose.yml ]; then
+              echo "❌ docker-compose.yml not found. Exiting."
+              exit 1
+            fi
+
             echo "📦 Pulling Docker images..."
             docker compose pull
 
-            echo "🔧 Rebuilding and starting the stack..."
+            echo "🔧 Rebuilding and starting the full stack..."
             docker compose down
             docker compose up -d --build
 
-            echo "✅ Running containers:"
+            echo "✅ Current running containers:"
             docker ps
+
+            echo "🧪 Checking FastAPI health..."
+            curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
 
             echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
             echo "📊 Grafana: http://${{ secrets.SSH_HOST }}:3000"
