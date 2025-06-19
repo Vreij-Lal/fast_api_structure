@@ -1,6 +1,19 @@
 version: "3.8"
 
 services:
+  db:
+    image: mysql:8
+    restart: always
+    env_file:
+      - .env
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   fastapi:
     build: .
     container_name: fastapi
@@ -10,21 +23,13 @@ services:
       - .env
     volumes:
       - ./logs:/app/logs
+    restart: unless-stopped
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8000
     depends_on:
       db:
         condition: service_healthy
-
-  db:
-    image: mysql:8
-    container_name: mysql_db
-    restart: always
-    environment:
-      MYSQL_ROOT_PASSWORD: 1998
-      MYSQL_DATABASE: fastapi_db
-    volumes:
-      - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p1998"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -32,6 +37,7 @@ services:
   loki:
     image: grafana/loki:2.9.0
     container_name: loki
+    restart: unless-stopped
     ports:
       - "3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
@@ -39,6 +45,7 @@ services:
   promtail:
     image: grafana/promtail:2.9.0
     container_name: promtail
+    restart: unless-stopped
     volumes:
       - ./logs:/app/logs
       - ./promtail-config.yaml:/etc/promtail/config.yaml
@@ -49,6 +56,7 @@ services:
   grafana:
     image: grafana/grafana:10.4.1
     container_name: grafana
+    restart: unless-stopped
     ports:
       - "3000:3000"
     volumes:

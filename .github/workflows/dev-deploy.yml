@@ -36,60 +36,41 @@ jobs:
           script: |
             echo "🚀 Connecting to server..."
 
-            # Stop and remove any old standalone container
-            if [ "$(docker ps -aq -f name=fastapi-demo)" ]; then
-              echo "🧹 Removing old standalone container..."
-              docker stop fastapi-demo || true
-              docker rm fastapi-demo || true
-            fi
+            # 🗄️ Backup .env if exists
+            [ -f /opt/fastapi-logging/.env ] && cp /opt/fastapi-logging/.env /tmp/.env.bak
 
-            # Ensure Docker Compose plugin is installed
-            if ! docker compose version &>/dev/null; then
-              echo "🧩 Installing Docker Compose plugin..."
-              apt update && apt install -y docker-compose-plugin
-            fi
+            # ❌ Remove existing project folder to ensure fresh clone
+            rm -rf /opt/fastapi-logging
 
-            # Ensure Git is installed
-            if ! command -v git &>/dev/null; then
-              echo "📦 Installing Git..."
-              apt update && apt install -y git
-            fi
+            # 🪪 Set up Git credentials for private repo
+            git config --global url."https://${{ secrets.GH_PAT }}:@github.com/".insteadOf "https://github.com/"
 
-            # Clean empty folder if exists
-            if [ -d /opt/fastapi-logging ] && [ -z "$(ls -A /opt/fastapi-logging)" ]; then
-              echo "🧹 Cleaning empty /opt/fastapi-logging..."
-              rm -rf /opt/fastapi-logging
-            fi
-
-            # Clone the repo if not already present
-            if [ ! -d /opt/fastapi-logging ]; then
-              echo "📁 Cloning fast_api_structure from Daman-Markets (dev branch)..."
-              git clone --branch dev https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
-            fi
-
-            cd /opt/fastapi-logging
-
-            echo "🔄 Pulling latest dev code..."
-            git fetch origin dev
-            git reset --hard origin/dev
-
-            # Check if docker-compose.yml exists
-            if [ ! -f docker-compose.yml ]; then
-              echo "❌ docker-compose.yml not found. Exiting."
+            # 📁 Clone latest code from private repo
+            git clone --branch dev https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
+            if [ $? -ne 0 ]; then
+              echo "❌ Failed to clone repo. Exiting."
               exit 1
             fi
 
-            echo "📦 Pulling Docker images..."
-            docker compose pull
+            # ♻️ Restore .env
+            [ -f /tmp/.env.bak ] && mv /tmp/.env.bak /opt/fastapi-logging/.env
 
-            echo "🔧 Rebuilding and starting the full stack..."
-            docker compose down
+            cd /opt/fastapi-logging
+
+            # 📦 Ensure docker compose is available
+            if ! docker compose version &>/dev/null; then
+              apt update && apt install -y docker-compose-plugin
+            fi
+
+            # 🔧 Rebuild and launch
+            docker compose pull
+            docker compose down -v
             docker compose up -d --build
 
-            echo "✅ Current running containers:"
+            # ✅ Status
             docker ps
 
-            echo "🧪 Checking FastAPI health..."
+            # 🧪 Test health
             curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
 
             echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
