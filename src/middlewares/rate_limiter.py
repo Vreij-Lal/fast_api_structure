@@ -1,8 +1,9 @@
 import time
 from collections import defaultdict, deque
-from starlette.types import ASGIApp, Receive, Scope, Send
-from starlette.responses import JSONResponse
+
 from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 class RateLimiterMiddleware:
@@ -29,7 +30,7 @@ class RateLimiterMiddleware:
         if len(access_times) >= self.max_requests:
             response = JSONResponse(
                 status_code=429,
-                content={"detail": "Rate limit exceeded. Try again in a moment."}
+                content={"detail": "Rate limit exceeded. Try again in a moment."},
             )
             await response(scope, receive, send)
             return

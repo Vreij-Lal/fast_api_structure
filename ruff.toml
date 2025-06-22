@@ -1,0 +1,6 @@
+line-length = 88
+exclude = ["migrations", "venv", "build", "dist"]
+
+[lint]
+select = ["E", "F", "I", "N", "Q", "UP"]
+ignore = ["E501"]

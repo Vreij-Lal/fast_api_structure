@@ -1,20 +1,22 @@
-from typing import Type, TypeVar
-from sqlalchemy.orm import Session
-from sqlalchemy import text
+from typing import Optional, TypeVar
+
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from src.utils.paginated_response import PaginatedResponse
-from typing import Optional
 
 T = TypeVar("T", bound=BaseModel)
+
 
 def paginate_raw_query(
     session: Session,
     data_sql: str,
     count_sql: str,
-    model: Type[T],
+    model: type[T],
     page: int,
     size: int,
-    params: Optional[dict] = None 
+    params: Optional[dict] = None,
 ) -> PaginatedResponse[T]:
     offset = (page - 1) * size
     query_params = {**(params or {}), "limit": size, "offset": offset}
@@ -24,9 +26,4 @@ def paginate_raw_query(
 
     items = [model(**row._mapping) for row in data_rows]
 
-    return PaginatedResponse[T](
-        total=total,
-        page=page,
-        size=size,
-        data=items
-    )
+    return PaginatedResponse[T](total=total, page=page, size=size, data=items)

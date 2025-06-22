@@ -1,13 +1,15 @@
-from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
 from src.database.core import load_sql
+from src.logger import logger
 from src.users.models import UserIn, UserOut
 from src.utils.db_error_parser import handle_sql_error
-from src.utils.exceptions import AppException
-from src.logger import logger
-from src.utils.pagination import paginate_raw_query
+from src.utils.exceptions import AppError
 from src.utils.paginated_response import PaginatedResponse
+from src.utils.pagination import paginate_raw_query
+
 
 def create_user(session: Session, data: UserIn) -> UserOut:
     logger.debug(f"Creating user with data: {data}")
@@ -37,7 +39,7 @@ def get_all_users(session: Session, page: int, size: int) -> PaginatedResponse[U
             count_sql=count_sql,
             model=UserOut,
             page=page,
-            size=size
+            size=size,
         )
 
         logger.info(f"Retrieved {len(paginated.data)} users out of {paginated.total}")
@@ -54,7 +56,7 @@ def get_user_by_id(session: Session, user_id: int) -> UserOut:
         stmt = text(load_sql("users/get_user_by_id.sql"))
         row = session.execute(stmt, {"user_id": user_id}).first()
         if not row:
-            raise AppException(f"User with ID {user_id} not found", 404, safe_to_show=True)
+            raise AppError(f"User with ID {user_id} not found", 404, safe_to_show=True)
         user = UserOut(**row._mapping)
         logger.info(f"User found: {user.id}")
         return user
@@ -66,7 +68,8 @@ def get_user_by_id(session: Session, user_id: int) -> UserOut:
 def update_user(session: Session, user_id: int, data: UserIn) -> UserOut:
     logger.debug(f"Updating user ID {user_id} with data: {data}")
     try:
-        params = data.dict(); params["user_id"] = user_id
+        params = data.dict()
+        params["user_id"] = user_id
         stmt = text(load_sql("users/update_user.sql"))
         session.execute(stmt, params)
         session.commit()
@@ -85,7 +88,7 @@ def delete_user(session: Session, user_id: int) -> None:
         result = session.execute(stmt, {"user_id": user_id})
         session.commit()
         if result.rowcount == 0:
-            raise AppException(f"User with ID {user_id} not found", 404, safe_to_show=True)
+            raise AppError(f"User with ID {user_id} not found", 404, safe_to_show=True)
         logger.info(f"User deleted: {user_id}")
     except SQLAlchemyError as e:
         session.rollback()
