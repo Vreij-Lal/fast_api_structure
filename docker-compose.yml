@@ -64,6 +64,37 @@ services:
     depends_on:
       - loki
 
+  airflow-webserver:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    entrypoint: ["/opt/airflow/entrypoint.sh"]
+    command: ["airflow", "webserver"]
+    container_name: airflow-webserver
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+    depends_on:
+      - airflow-scheduler
+      - fastapi
+
+  airflow-scheduler:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    entrypoint: ["/opt/airflow/entrypoint.sh"]
+    command: ["airflow", "scheduler"]
+    container_name: airflow-scheduler
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+
 volumes:
   mysql_data:
   grafana_data:
