@@ -89,8 +89,8 @@ services:
     container_name: promtail
     restart: unless-stopped
     volumes:
-      - ./logs:/app/logs
-      - ./promtail-config.yaml:/etc/promtail/config.yaml
+      - /opt/fastapi-logging/logs:/app/logs
+      - /opt/fastapi-logging/promtail-config.yaml:/etc/promtail/config.yaml
     command: ["-config.file=/etc/promtail/config.yaml"]
     depends_on:
       - fastapi
