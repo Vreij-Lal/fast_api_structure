@@ -1,4 +1,4 @@
-name: Build, Push Images (App + Airflow) and Deploy via SSH
+name: Build, Push Images (App + Airflow), and Deploy via SSH
 
 on:
   push:
@@ -48,7 +48,7 @@ jobs:
               # ❌ Remove existing project
               rm -rf /opt/airflow-stack
 
-              # 🪪 Set up Git credentials for private repo
+              # 🪪 Set up Git credentials
               git config --global url."https://${{ secrets.GH_PAT }}:@github.com/".insteadOf "https://github.com/"
 
               # 📁 Clone latest code
@@ -78,7 +78,7 @@ jobs:
 
               # 🧪 Test Health
               curl -f http://localhost:8000/healthcheck && echo "✅ FastAPI is up" || echo "⚠️ FastAPI not responding"
-              curl -f http://localhost:8000/airflow-health && echo "✅ Airflow is up" || echo "⚠️ Airflow not responding"
+              curl -f http://localhost:8080/health && echo "✅ Airflow is up" || echo "⚠️ Airflow not responding"
 
               echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
               echo "🌐 Airflow: http://${{ secrets.SSH_HOST }}:8080"

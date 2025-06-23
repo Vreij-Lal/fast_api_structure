@@ -34,6 +34,44 @@ services:
       timeout: 5s
       retries: 5
 
+  airflow-webserver:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    entrypoint: ["/opt/airflow/entrypoint.sh"]
+    command: ["airflow", "webserver"]
+    container_name: airflow-webserver
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+    depends_on:
+      - airflow-scheduler
+      - fastapi
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  airflow-scheduler:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    entrypoint: ["/opt/airflow/entrypoint.sh"]
+    command: ["airflow", "scheduler"]
+    container_name: airflow-scheduler
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+
   loki:
     image: grafana/loki:2.9.0
     container_name: loki
@@ -63,44 +101,6 @@ services:
       - grafana_data:/var/lib/grafana
     depends_on:
       - loki
-
-  airflow-webserver:
-    build:
-      context: ./airflow
-      dockerfile: Dockerfile
-    entrypoint: ["/opt/airflow/entrypoint.sh"]
-    command: ["airflow", "webserver"]
-    container_name: airflow-webserver
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-    environment:
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
-    depends_on:
-      - airflow-scheduler
-      - fastapi
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/airflow-health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  airflow-scheduler:
-    build:
-      context: ./airflow
-      dockerfile: Dockerfile
-    entrypoint: ["/opt/airflow/entrypoint.sh"]
-    command: ["airflow", "scheduler"]
-    container_name: airflow-scheduler
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-    environment:
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
 
 volumes:
   mysql_data:
