@@ -36,25 +36,25 @@ services:
       retries: 5
 
   airflow:
-      build:
-        context: ./airflow
-        dockerfile: Dockerfile
-      container_name: airflow
-      restart: unless-stopped
-      entrypoint: ["./entrypoint.sh"]
-      command: ["webserver"]
-      environment:
-        AIRFLOW__CORE__EXECUTOR: SequentialExecutor
-        AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-        AIRFLOW_ADMIN_PASSWORD: "admin"
-        AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
-      volumes:
-        - ./airflow/dags:/opt/airflow/dags
-        - db_data:/opt/airflow
-        - airflow_logs:/opt/airflow/logs
-        - ./airflow/requirements.txt:/requirements.txt
-      ports:
-        - "8080:8080"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    container_name: airflow
+    restart: unless-stopped
+    entrypoint: ["./entrypoint.sh"]
+    command: ["webserver"]
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW_ADMIN_PASSWORD: "admin"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - db_data:/opt/airflow
+      - airflow_logs:/opt/airflow/logs
+      - ./airflow/requirements.txt:/requirements.txt
+    ports:
+      - "8080:8080"
 
   airflow-scheduler:
     build:
@@ -62,7 +62,7 @@ services:
       dockerfile: Dockerfile
     container_name: airflow-scheduler
     restart: unless-stopped
-    entrypoint: ["./entrypoint.sh"]
+    entrypoint: ["airflow"]
     command: ["scheduler"]
     environment:
       AIRFLOW__CORE__EXECUTOR: SequentialExecutor
