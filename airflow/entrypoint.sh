@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -e
 
+rm -f /opt/airflow/airflow.db
+
 airflow db init
 
 airflow users create \
@@ -9,6 +11,7 @@ airflow users create \
     --lastname User \
     --role Admin \
     --email admin@example.com \
-    --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" || true
+    --password admin || true
+
 
 exec "$@"
