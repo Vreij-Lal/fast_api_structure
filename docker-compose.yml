@@ -55,6 +55,12 @@ services:
         - ./airflow/requirements.txt:/requirements.txt
       ports:
         - "8080:8080"
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+        interval: 30s
+        timeout: 10s
+        retries: 5
+        start_period: 60s
 
   airflow-scheduler:
       build:
@@ -89,10 +95,11 @@ services:
     container_name: promtail
     restart: unless-stopped
     volumes:
-      - /opt/fastapi-logging/logs:/app/logs
-      - /opt/fastapi-logging/promtail-config.yaml:/etc/promtail/config.yaml
+      - ./logs:/app/logs
+      - ./promtail-config.yaml:/etc/promtail/config.yaml
     command: ["-config.file=/etc/promtail/config.yaml"]
     depends_on:
+      - loki
       - fastapi
 
   grafana:
