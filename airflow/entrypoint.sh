@@ -3,7 +3,7 @@ set -e
 
 rm -f /opt/airflow/airflow.db
 
-airflow db init
+airflow db migrate
 
 airflow users create \
     --username admin \
@@ -14,4 +14,4 @@ airflow users create \
     --password admin || true
 
 
-exec "$@"
+exec airflow webserver

@@ -51,6 +51,8 @@ services:
       - db_data:/opt/airflow
       - airflow_logs:/opt/airflow/logs
       - ./airflow/requirements.txt:/requirements.txt
+      - ./airflow/entrypoint.sh:/entrypoint.sh
+    entrypoint: ["/entrypoint.sh"]
     ports:
       - "8080:8080"
 
