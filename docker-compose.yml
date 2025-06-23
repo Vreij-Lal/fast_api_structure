@@ -23,7 +23,6 @@ services:
       - .env
     volumes:
       - ./logs:/app/logs
-      - db_data:/opt/airflow
     restart: unless-stopped
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000
     depends_on:
@@ -48,9 +47,15 @@ services:
         AIRFLOW__CORE__LOAD_EXAMPLES: "False"
         AIRFLOW_ADMIN_PASSWORD: "admin"
         AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
+        AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+        AIRFLOW__WEBSERVER__AUTHENTICATE: "True"
+        AIRFLOW__WEBSERVER__AUTH_BACKEND: "airflow.auth.backends.password_auth"
+        AIRFLOW__CORE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/airflow.db"
+        AIRFLOW_UID: 1000
+        AIRFLOW_GID: 1000
       volumes:
         - ./airflow/dags:/opt/airflow/dags
-        - db_data:/opt/airflow
+        - airflow_data:/opt/airflow
         - airflow_logs:/opt/airflow/logs
         - ./airflow/requirements.txt:/requirements.txt
       ports:
@@ -73,9 +78,12 @@ services:
       environment:
         AIRFLOW__CORE__EXECUTOR: SequentialExecutor
         AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+        AIRFLOW__CORE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/airflow.db"
+        AIRFLOW_UID: 1000
+        AIRFLOW_GID: 1000
       volumes:
         - ./airflow/dags:/opt/airflow/dags
-        - db_data:/opt/airflow
+        - airflow_data:/opt/airflow
         - airflow_logs:/opt/airflow/logs
         - ./airflow/requirements.txt:/requirements.txt
       depends_on:
@@ -116,5 +124,5 @@ services:
 volumes:
   mysql_data:
   grafana_data:
-  db_data:
+  airflow_data:
   airflow_logs:
