@@ -68,8 +68,10 @@ jobs:
                 apt update && apt install -y docker-compose-plugin
               fi
 
-              # 🔧 Rebuild and launch
-              docker compose pull
+              # 🔥 Build Airflow Services
+              docker compose build airflow-webserver airflow-scheduler
+
+              # 🔧 Rebuild and launch ALL services
               docker compose down -v
               docker compose up -d --build
 
