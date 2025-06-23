@@ -82,6 +82,11 @@ services:
     depends_on:
       - airflow-scheduler
       - fastapi
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/airflow-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   airflow-scheduler:
     build:

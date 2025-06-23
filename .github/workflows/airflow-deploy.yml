@@ -1,4 +1,4 @@
-name: Build, Push Airflow Image, and Deploy via SSH
+name: Build, Push Images (App + Airflow) and Deploy via SSH
 
 on:
   push:
@@ -13,64 +13,72 @@ jobs:
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+            username: ${{ secrets.DOCKERHUB_USERNAME }}
+            password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push FastAPI Image
+        uses: docker/build-push-action@v5
+        with:
+            context: .
+            push: true
+            tags: ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:airflow-latest
 
       - name: Build and Push Airflow Image
         uses: docker/build-push-action@v5
         with:
-          context: .
-          push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/airflow-actions-demo:airflow-latest
+            context: ./airflow
+            push: true
+            tags: ${{ secrets.DOCKERHUB_USERNAME }}/airflow-actions-demo:airflow-latest
 
   deploy-via-ssh:
     needs: docker-build-push
     runs-on: ubuntu-latest
     steps:
-      - name: Deploy Airflow Stack via SSH
+      - name: Deploy App + Airflow Stack via SSH
         uses: appleboy/ssh-action@v1.0.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
-            echo "🚀 Connecting to server..."
-            
-            # 🗄️ Backup .env if exists
-            [ -f /opt/airflow-stack/.env ] && cp /opt/airflow-stack/.env /tmp/.env.bak
+            host: ${{ secrets.SSH_HOST }}
+            username: ${{ secrets.SSH_USER }}
+            key: ${{ secrets.SSH_PRIVATE_KEY }}
+            script: |
+              echo "🚀 Connecting to server..."
+              # 🗄️ Backup .env if exists
+              [ -f /opt/airflow-stack/.env ] && cp /opt/airflow-stack/.env /tmp/.env.bak
 
-            # ❌ Remove existing project folder
-            rm -rf /opt/airflow-stack
+              # ❌ Remove existing project
+              rm -rf /opt/airflow-stack
 
-            # 🪪 Set up Git credentials for private repo
-            git config --global url."https://${{ secrets.GH_PAT }}:@github.com/".insteadOf "https://github.com/"
+              # 🪪 Set up Git credentials for private repo
+              git config --global url."https://${{ secrets.GH_PAT }}:@github.com/".insteadOf "https://github.com/"
 
-            # 📁 Clone latest code from private repo
-            git clone --branch airflow https://github.com/Daman-Markets/fast_api_structure.git /opt/airflow-stack
-            if [ $? -ne 0 ]; then
-              echo "❌ Failed to clone repo. Exiting."
-              exit 1
-            fi
+              # 📁 Clone latest code
+              git clone --branch airflow https://github.com/Daman-Markets/fast_api_structure.git /opt/airflow-stack
+              if [ $? -ne 0 ]; then
+                echo "❌ Failed to clone repo. Exiting."
+                exit 1
+              fi
 
-            # ♻️ Restore .env
-            [ -f /tmp/.env.bak ] && mv /tmp/.env.bak /opt/airflow-stack/.env
+              # ♻️ Restore .env
+              [ -f /tmp/.env.bak ] && mv /tmp/.env.bak /opt/airflow-stack/.env
 
-            cd /opt/airflow-stack
+              cd /opt/airflow-stack
 
-            # 📦 Ensure docker compose is available
-            if ! docker compose version &>/dev/null; then
-              apt update && apt install -y docker-compose-plugin
-            fi
+              # 📦 Ensure docker compose is available
+              if ! docker compose version &>/dev/null; then
+                apt update && apt install -y docker-compose-plugin
+              fi
 
-            # 🔧 Rebuild and launch
-            docker compose pull
-            docker compose down -v
-            docker compose up -d --build
+              # 🔧 Rebuild and launch
+              docker compose pull
+              docker compose down -v
+              docker compose up -d --build
 
-            # ✅ Status
-            docker ps
+              # ✅ Status
+              docker ps
 
-            # 🧪 Test health
-            curl -s http://localhost:8080 || echo "⚠️ Airflow Webserver not responding"
+              # 🧪 Test Health
+              curl -f http://localhost:8000/healthcheck && echo "✅ FastAPI is up" || echo "⚠️ FastAPI not responding"
+              curl -f http://localhost:8000/airflow-health && echo "✅ Airflow is up" || echo "⚠️ Airflow not responding"
 
-            echo "🌐 Airflow: http://${{ secrets.SSH_HOST }}:8080"
+              echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
+              echo "🌐 Airflow: http://${{ secrets.SSH_HOST }}:8080"
