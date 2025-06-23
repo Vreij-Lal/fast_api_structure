@@ -23,6 +23,7 @@ services:
       - .env
     volumes:
       - ./logs:/app/logs
+      - db_data:/opt/airflow
     restart: unless-stopped
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000
     depends_on:
@@ -34,43 +35,24 @@ services:
       timeout: 5s
       retries: 5
 
-  airflow-webserver:
+  airflow:
     build:
       context: ./airflow
       dockerfile: Dockerfile
-    entrypoint: ["/opt/airflow/entrypoint.sh"]
-    command: ["airflow", "webserver"]
-    container_name: airflow-webserver
+    container_name: airflow
+    restart: unless-stopped
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW_ADMIN_PASSWORD: "admin"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - db_data:/opt/airflow
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/requirements.txt:/requirements.txt
     ports:
       - "8080:8080"
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-    environment:
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
-    depends_on:
-      - airflow-scheduler
-      - fastapi
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  airflow-scheduler:
-    build:
-      context: ./airflow
-      dockerfile: Dockerfile
-    entrypoint: ["/opt/airflow/entrypoint.sh"]
-    command: ["airflow", "scheduler"]
-    container_name: airflow-scheduler
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-    environment:
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
-      - AIRFLOW__CORE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
 
   loki:
     image: grafana/loki:2.9.0
@@ -105,3 +87,4 @@ services:
 volumes:
   mysql_data:
   grafana_data:
+  db_data:

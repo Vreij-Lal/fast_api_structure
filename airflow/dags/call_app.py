@@ -7,7 +7,7 @@ import sqlite3
 
 def call_app():
     """Call the app and save the result to SQLite, then print with its ID."""
-    url = "http://app:8000/airflow-health"
+    url = "http://fastapi:8000/airflow-health"
 
     try:
         response = requests.get(url, timeout=5)
