@@ -49,7 +49,7 @@ services:
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - db_data:/opt/airflow
-      - ./airflow/logs:/opt/airflow/logs
+      - airflow_logs:/opt/airflow/logs
       - ./airflow/requirements.txt:/requirements.txt
     ports:
       - "8080:8080"
@@ -88,3 +88,4 @@ volumes:
   mysql_data:
   grafana_data:
   db_data:
+  airflow_logs:
