@@ -54,6 +54,25 @@ services:
     ports:
       - "8080:8080"
 
+  airflow-scheduler:
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    container_name: airflow-scheduler
+    restart: unless-stopped
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - db_data:/opt/airflow
+      - airflow_logs:/opt/airflow/logs
+      - ./airflow/requirements.txt:/requirements.txt
+    command: airflow scheduler
+    depends_on:
+      airflow:
+        condition: service_healthy
+
   loki:
     image: grafana/loki:2.9.0
     container_name: loki
