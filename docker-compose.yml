@@ -42,7 +42,7 @@ services:
     container_name: airflow
     restart: unless-stopped
     environment:
-      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW_ADMIN_PASSWORD: "admin"
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
