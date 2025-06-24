@@ -1,0 +1,2 @@
+apache-airflow-providers-mysql==5.5.1
+requests==2.31.0

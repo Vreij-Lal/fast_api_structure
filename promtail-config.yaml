@@ -11,6 +11,8 @@ clients:
 scrape_configs:
   - job_name: fastapi
     static_configs:
-      - labels:
+      - targets:
+          - localhost
+        labels:
           job: fastapi
           __path__: /app/logs/*.log

@@ -49,6 +49,12 @@ def root():
     return {"message": "I AM ALIVE"}
 
 
+@app.get("/airflow-health")
+def airflow_health():
+    logger.info("Airflow healthcheck endpoint hit")
+    return {"message": "HITTING AIRFLOW ENDPOINT"}
+
+
 @app.on_event("startup")
 async def initialize_database():
     max_retries = 10

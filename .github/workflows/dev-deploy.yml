@@ -1,8 +1,8 @@
-name: Build, Push Docker Image, and Deploy via SSH
+name: Build, Push Docker Images, and Deploy via SSH (Airflow)
 
 on:
   push:
-    branches: [dev]
+    branches: [airflow]
 
 jobs:
   docker-build-push:
@@ -16,12 +16,14 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push FastAPI image
+      - name: Build and Push FastAPI & Airflow Images
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:airflow-latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/airflow:airflow-latest
 
   deploy-via-ssh:
     needs: docker-build-push
@@ -39,14 +41,14 @@ jobs:
             # 🗄️ Backup .env if exists
             [ -f /opt/fastapi-logging/.env ] && cp /opt/fastapi-logging/.env /tmp/.env.bak
 
-            # ❌ Remove existing project folder to ensure fresh clone
+            # ❌ Remove existing project folder
             rm -rf /opt/fastapi-logging
 
             # 🪪 Set up Git credentials for private repo
             git config --global url."https://${{ secrets.GH_PAT }}:@github.com/".insteadOf "https://github.com/"
 
             # 📁 Clone latest code from private repo
-            git clone --branch dev https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
+            git clone --branch airflow https://github.com/Daman-Markets/fast_api_structure.git /opt/fastapi-logging
             if [ $? -ne 0 ]; then
               echo "❌ Failed to clone repo. Exiting."
               exit 1
@@ -62,7 +64,7 @@ jobs:
               apt update && apt install -y docker-compose-plugin
             fi
 
-            # 🔧 Rebuild and launch
+            # 🔧 Rebuild and launch services
             docker compose pull
             docker compose down -v
             docker compose up -d --build
@@ -72,6 +74,8 @@ jobs:
 
             # 🧪 Test health
             curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
+            curl -s http://localhost:8080 || echo "⚠️ Airflow not responding"
 
             echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
+            echo "🌐 Airflow: http://${{ secrets.SSH_HOST }}:8080"
             echo "📊 Grafana: http://${{ secrets.SSH_HOST }}:3000"
