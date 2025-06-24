@@ -2,7 +2,7 @@ name: Build, Push Docker Images, and Deploy via SSH (Airflow)
 
 on:
   push:
-    branches: [airflow]
+    branches: [dev]
 
 jobs:
   docker-build-push:
