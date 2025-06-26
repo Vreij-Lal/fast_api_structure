@@ -41,7 +41,7 @@ jobs:
  
       - name: Check if FastAPI is up
         run: |
-          curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
+          curl -s http://localhost:8000
  
       - name: List running containers
         run: docker ps
