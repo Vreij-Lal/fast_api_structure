@@ -5,7 +5,6 @@ services:
     build: .
     container_name: fastapi
     restart: always
-    network_mode: "host"
     env_file:
       - C:/Users/DMAdmin/daman_fastAPI/.env
     volumes:
