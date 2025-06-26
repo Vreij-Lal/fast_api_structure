@@ -73,5 +73,4 @@ jobs:
             # 🧪 Test health
             curl -s http://localhost:8000 || echo "⚠️ FastAPI not responding"
 
-            echo "🌐 FastAPI: http://${{ secrets.SSH_HOST }}:8000"
-            echo "📊 Grafana: http://${{ secrets.SSH_HOST }}:3000"
+            echo "✅ FastAPI is live: http://${{ secrets.SSH_HOST }}:8000"

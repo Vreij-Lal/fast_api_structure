@@ -1,128 +1,18 @@
 version: "3.8"
 
 services:
-  db:
-    image: mysql:8
-    restart: always
-    env_file:
-      - .env
-    volumes:
-      - mysql_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_PASSWORD}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   fastapi:
     build: .
     container_name: fastapi
-    ports:
-      - "8000:8000"
+    restart: always
+    network_mode: "host"
     env_file:
       - .env
     volumes:
       - ./logs:/app/logs
-    restart: unless-stopped
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000
-    depends_on:
-      db:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  airflow:
-      build:
-        context: ./airflow
-        dockerfile: Dockerfile
-      container_name: airflow
-      restart: unless-stopped
-      entrypoint: ["/opt/airflow/entrypoint.sh"]
-      command: ["webserver"]
-      environment:
-        AIRFLOW__CORE__EXECUTOR: SequentialExecutor
-        AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-        AIRFLOW_ADMIN_PASSWORD: "admin"
-        AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "True"
-        AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
-        AIRFLOW__WEBSERVER__AUTHENTICATE: "True"
-        AIRFLOW__WEBSERVER__AUTH_BACKEND: "airflow.auth.backends.password_auth"
-        AIRFLOW__CORE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/airflow.db"
-        AIRFLOW_UID: 1000
-        AIRFLOW_GID: 1000
-      volumes:
-        - ./airflow/dags:/opt/airflow/dags
-        - airflow_data:/opt/airflow
-        - airflow_logs:/opt/airflow/logs
-        - ./airflow/requirements.txt:/requirements.txt
-      ports:
-        - "8080:8080"
-      healthcheck:
-        test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-        interval: 30s
-        timeout: 10s
-        retries: 5
-        start_period: 60s
-
-  airflow-scheduler:
-      build:
-        context: ./airflow
-        dockerfile: Dockerfile
-      container_name: airflow-scheduler
-      restart: unless-stopped
-      entrypoint: ["/opt/airflow/entrypoint.sh"]
-      command: ["scheduler"]
-      environment:
-        AIRFLOW__CORE__EXECUTOR: SequentialExecutor
-        AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-        AIRFLOW__CORE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/airflow.db"
-        AIRFLOW_UID: 1000
-        AIRFLOW_GID: 1000
-      volumes:
-        - ./airflow/dags:/opt/airflow/dags
-        - airflow_data:/opt/airflow
-        - airflow_logs:/opt/airflow/logs
-        - ./airflow/requirements.txt:/requirements.txt
-      depends_on:
-        airflow:
-          condition: service_healthy
-
-  loki:
-    image: grafana/loki:2.9.0
-    container_name: loki
-    restart: unless-stopped
-    ports:
-      - "3100:3100"
-    command: -config.file=/etc/loki/local-config.yaml
-
-  promtail:
-    image: grafana/promtail:2.9.0
-    container_name: promtail
-    restart: unless-stopped
-    volumes:
-      - ./logs:/app/logs
-      - ./promtail-config.yaml:/etc/promtail/config.yaml
-    command: ["-config.file=/etc/promtail/config.yaml"]
-    depends_on:
-      - loki
-      - fastapi
-
-  grafana:
-    image: grafana/grafana:10.4.1
-    container_name: grafana
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    volumes:
-      - grafana_data:/var/lib/grafana
-    depends_on:
-      - loki
-
-volumes:
-  mysql_data:
-  grafana_data:
-  airflow_data:
-  airflow_logs:
+      interval: 30s
+      timeout: 10s
+      retries: 3
