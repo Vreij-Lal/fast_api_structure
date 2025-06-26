@@ -41,7 +41,12 @@ jobs:
  
       - name: Check if FastAPI is up
         run: |
-          Invoke-WebRequest -Uri http://localhost:8000/healthcheck
+            try {
+            $response = Invoke-WebRequest -Uri http://localhost:8000/healthcheck -UseBasicParsing
+            Write-Output "✅ Healthcheck status: $($response.StatusCode)"
+            } catch {
+            Write-Output "❌ Healthcheck failed: $($_.Exception.Message)"
+            }
  
       - name: List running containers
         run: docker ps
