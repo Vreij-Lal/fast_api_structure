@@ -43,6 +43,12 @@ async def request_validation_exception_handler(
     )
 
 
+@app.get("/")
+def root():
+    logger.info("Server test endpoint hit")
+    return {"message": "Server Up"}
+
+
 @app.get("/healthcheck")
 def root():
     logger.info("Healthcheck endpoint hit")
