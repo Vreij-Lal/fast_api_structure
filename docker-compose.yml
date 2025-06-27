@@ -6,7 +6,7 @@ services:
     container_name: fastapi
     restart: always
     env_file:
-      - C:/Users/DMAdmin/daman_fastAPI/.env
+      - C:/Users/DMAdmin/daman_audits/.env
     volumes:
       - ./logs:/app/logs
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000
