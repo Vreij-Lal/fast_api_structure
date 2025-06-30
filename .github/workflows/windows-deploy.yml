@@ -1,0 +1,52 @@
+name: Build, Push Docker Image, and Deploy via Self-Hosted Runner
+ 
+on:
+  push:
+    branches: [windows]
+ 
+jobs:
+  docker-build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+ 
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+ 
+      - name: Build and push FastAPI image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
+ 
+  deploy-via-runner:
+    needs: docker-build-push
+    runs-on: self-hosted  # Your Windows Server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+ 
+      - name: Pull latest Docker image
+        run: |
+          docker pull ${{ secrets.DOCKERHUB_USERNAME }}/fastapi-actions-demo:dev-latest
+ 
+      - name: Rebuild and launch with docker-compose
+        run: |
+          docker compose down -v
+          docker compose up -d --build
+ 
+      - name: Check if FastAPI is up
+        run: |
+            try {
+            $response = Invoke-WebRequest -Uri http://localhost:8000/healthcheck -UseBasicParsing
+            Write-Output "✅ Healthcheck status: $($response.StatusCode)"
+            } catch {
+            Write-Output "❌ Healthcheck failed: $($_.Exception.Message)"
+            }
+ 
+      - name: List running containers
+        run: docker ps
