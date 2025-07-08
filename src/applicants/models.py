@@ -1,11 +1,10 @@
 from datetime import datetime
-from typing import Optional, Union
+from typing import Optional, Union, Dict, Any
 from pydantic import field_validator
+from pydantic import BaseModel
 
-from src.utils.strict_json_model import StrictBaseModel
 
-
-class ApplicantCreated(StrictBaseModel):
+class ApplicantCreated(BaseModel):
     type: str
     applicantId: str
     inspectionId: str
@@ -29,7 +28,7 @@ class ApplicantCreated(StrictBaseModel):
         return datetime.fromtimestamp(self.createdAtMs / 1000.0)
 
 
-class ApplicantReviewed(StrictBaseModel):
+class ApplicantReviewed(BaseModel):
     type: str
     applicantId: str
     inspectionId: str
@@ -39,7 +38,7 @@ class ApplicantReviewed(StrictBaseModel):
     sandboxMode: bool = False
     clientId: Optional[str] = None
     reviewStatus: str
-    reviewResult: dict
+    reviewResult: Union[Dict[str, Any], str]
     createdAtMs: Union[int, str]
 
     @field_validator("createdAtMs", mode="before")
