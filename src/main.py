@@ -76,7 +76,7 @@ async def initialize_database():
     url_obj = make_url(settings.database_url)
     db_name = url_obj.database
 
-    admin_url = url_obj.set(database="mysql")
+    admin_url = url_obj.set(schema_name)
     admin_engine = create_engine(admin_url, echo=False, future=True)
 
     with admin_engine.begin() as conn:
