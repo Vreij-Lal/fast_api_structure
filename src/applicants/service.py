@@ -1,12 +1,7 @@
-from dotenv import load_dotenv
+from src.app.config import settings
+import time, hmac, hashlib, json, httpx
 
-load_dotenv()
-import os
-import time
-import hmac
-import hashlib
-import httpx
-
+from typing import Any, Dict, Union
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -17,8 +12,28 @@ from src.logger import logger
 from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
 
-import json
-from typing import Any, Dict, Union
+from src.app.constants import (
+    SUMSUB_BASE_URL,
+    REQUIRED_DOCS_STATUS_PATH,
+    X_APP_TOKEN_HDR,
+    X_APP_ACCESS_TS_HDR,
+    X_APP_ACCESS_SIG_HDR,
+    SUMSUB_TIMEOUT,
+)
+from src.app.mappings import STEP_COLUMN_MAP
+from src.sql.constants.applicant_constants import (
+    COL_APPLICANT_ID,
+    COL_EXTERNAL_USER_ID,
+    COL_CLIENT_ID,
+    COL_SANDBOX_MODE,
+    COL_INSPECTION_ID,
+    COL_CORRELATION_ID,
+    COL_LEVEL_NAME,
+    COL_EVENT_TYPE,
+    COL_CREATED_AT,
+    COL_REVIEW_STATUS,
+    COL_REVIEW_RESULT,
+)
 
 
 def create_applicant(session: Session, data: ApplicantCreated) -> None:
@@ -28,17 +43,17 @@ def create_applicant(session: Session, data: ApplicantCreated) -> None:
         session.execute(
             stmt,
             {
-                "applicant_id": data.applicantId,
-                "external_user_id": data.externalUserId,
-                "client_id": data.clientId,
-                "sandbox_mode": data.sandboxMode,
-                "inspection_id": data.inspectionId,
-                "correlation_id": data.correlationId,
-                "level_name": data.levelName,
-                "event_type": data.type,
-                "created_at": data.created_at,
-                "review_status": data.reviewStatus,
-                "review_result": None,
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EXTERNAL_USER_ID: data.externalUserId,
+                COL_CLIENT_ID: data.clientId,
+                COL_SANDBOX_MODE: data.sandboxMode,
+                COL_INSPECTION_ID: data.inspectionId,
+                COL_CORRELATION_ID: data.correlationId,
+                COL_LEVEL_NAME: data.levelName,
+                COL_EVENT_TYPE: data.type,
+                COL_CREATED_AT: data.created_at,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: None,
             },
         )
         session.commit()
@@ -51,121 +66,90 @@ def create_applicant(session: Session, data: ApplicantCreated) -> None:
 
 def review_applicant(session: Session, data: ApplicantReviewed) -> None:
     logger.debug(f"Reviewing applicant with data: {data}")
-
     try:
+        green = is_review_answer_green(data.reviewResult)
+        stmt = text(load_sql("applicants/update_applicant.sql"))
 
-        if is_review_answer_green(data.reviewResult):
-            logger.debug("Review answer is GREEN, proceeding with special handling")
-            stmt = text(load_sql("applicants/update_applicant.sql"))
-            session.execute(
-                stmt,
-                {
-                    "applicant_id": data.applicantId,
-                    "event_type": data.type,
-                    "review_status": data.reviewStatus,
-                    "review_result": "GREEN",
-                    "created_at": data.created_at,
-                    "phone_verification_status": "GREEN",
-                    "questionnaire_status": "GREEN",
-                    "identity_verification_status": "GREEN",
-                    "proof_of_residence_status": "GREEN",
-                },
-            )
-            session.commit()
-            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
-        else:
-            logger.debug("Review answer is RED, proceeding with special handling")
-            stmt = text(load_sql("applicants/update_applicant.sql"))
-            session.execute(
-                stmt,
-                {
-                    "applicant_id": data.applicantId,
-                    "event_type": data.type,
-                    "review_status": data.reviewStatus,
-                    "review_result": "RED",
-                    "created_at": data.created_at,
-                    "phone_verification_status": None,
-                    "questionnaire_status": None,
-                    "identity_verification_status": None,
-                    "proof_of_residence_status": None,
-                },
-            )
-            session.commit()
-            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+        result_str = "GREEN" if green else "RED"
+
+        params = {
+            COL_APPLICANT_ID: data.applicantId,
+            COL_EVENT_TYPE: data.type,
+            COL_REVIEW_STATUS: data.reviewStatus,
+            COL_REVIEW_RESULT: result_str,
+            COL_CREATED_AT: data.created_at,
+        }
+
+        for _, col_name in STEP_COLUMN_MAP.items():
+            params[col_name] = result_str if green else None
+
+        session.execute(stmt, params)
+        session.commit()
+        logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+
+        try:
+            check_sumsub_steps(session, data.applicantId)
+            logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+        except AppError as e:
+            logger.error(f"Failed to sync SumSub steps after review: {e}")
+        except Exception:
+            logger.exception("Unexpected error during SumSub steps sync")
+
     except SQLAlchemyError as e:
         session.rollback()
         logger.exception("Database error during applicant review")
         handle_sql_error(e, entity="Applicant")
 
 
-SUMSUB_SECRET = os.getenv("SUMSUB_SECRET")
-SUMSUB_APP_TOKEN = os.getenv("SUMSUB_APP_TOKEN")
-
-
-def check_sumsub_steps(session: Session, applicant_id: str) -> dict:
+def check_sumsub_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
-
     try:
-        path = f"/resources/applicants/{applicant_id}/requiredIdDocsStatus"
+        token = settings.sumsub_app_token
+        secret = settings.sumsub_secret
 
-        url = f"https://api.sumsub.com{path}"
+        path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
+        url = f"{SUMSUB_BASE_URL}{path}"
 
         ts = str(int(time.time()))
-        sig_payload = ts + "GET" + path
         sig = hmac.new(
-            SUMSUB_SECRET.encode(), sig_payload.encode(), hashlib.sha256
+            secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
         ).hexdigest()
 
         headers = {
-            "X-App-Token": SUMSUB_APP_TOKEN,
-            "X-App-Access-Ts": ts,
-            "X-App-Access-Sig": sig,
+            X_APP_TOKEN_HDR: token,
+            X_APP_ACCESS_TS_HDR: ts,
+            X_APP_ACCESS_SIG_HDR: sig,
         }
 
-        resp = httpx.get(url, headers=headers, timeout=10.0)
+        resp = httpx.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
         if resp.status_code != 200:
-            logger.error(f"Sumsub API error {resp.status_code}: {resp.text}")
+            logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
             raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
 
         data = resp.json()
-        keys = [
-            "PHONE_VERIFICATION",
-            "QUESTIONNAIRE",
-            "IDENTITY",
-            "PROOF_OF_RESIDENCE",
-        ]
-        mapping = {key: None for key in keys}
 
-        for key in keys:
-            step = data.get(key)
-            if step and step.get("reviewResult"):
-                answer = step["reviewResult"].get("reviewAnswer")
-                mapping[key] = answer if answer is not None else None
+        step_values: Dict[str, Union[str, None]] = {
+            step: None for step in STEP_COLUMN_MAP.keys()
+        }
+
+        for step in STEP_COLUMN_MAP.keys():
+            ans = data.get(step, {}).get("reviewResult", {}).get("reviewAnswer")
+            if ans in ("GREEN", "RED"):
+                step_values[step] = ans
 
         stmt = text(load_sql("applicants/update_applicant_steps.sql"))
-        session.execute(
-            stmt,
-            {
-                "applicant_id": applicant_id,
-                "phone_verification_status": mapping["PHONE_VERIFICATION"],
-                "questionnaire_status": mapping["QUESTIONNAIRE"],
-                "identity_verification_status": mapping["IDENTITY"],
-                "proof_of_residence_status": mapping["PROOF_OF_RESIDENCE"],
-            },
-        )
+        params = {COL_APPLICANT_ID: applicant_id}
+        for step, col in STEP_COLUMN_MAP.items():
+            params[col] = step_values[step]
+
+        session.execute(stmt, params)
         session.commit()
 
-        return {
-            "phone_verification": mapping["PHONE_VERIFICATION"],
-            "questionnaire": mapping["QUESTIONNAIRE"],
-            "identity_verification": mapping["IDENTITY"],
-            "proof_of_residence": mapping["PROOF_OF_RESIDENCE"],
-        }
+        return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
 
     except httpx.RequestError:
         logger.exception("HTTP error calling Sumsub")
         raise AppError("Unable to reach Sumsub API", 502)
-
     except SQLAlchemyError as e:
         session.rollback()
         logger.exception("DB error saving Sumsub statuses")
@@ -173,12 +157,12 @@ def check_sumsub_steps(session: Session, applicant_id: str) -> dict:
 
 
 def is_review_answer_green(review_result: Union[str, Dict[str, Any]]) -> bool:
+
     if isinstance(review_result, str):
         try:
             review_result = json.loads(review_result)
         except json.JSONDecodeError:
             return False
-
     if not isinstance(review_result, dict):
         return False
 

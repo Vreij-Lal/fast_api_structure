@@ -1,7 +1,3 @@
-from dotenv import load_dotenv
-
-load_dotenv()
-
 import time
 import os
 from fastapi import FastAPI, Request
@@ -21,23 +17,21 @@ from src.logger import logger
 from src.middlewares.rate_limiter import RateLimiterMiddleware
 from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
 from src.applicants.router import router as applicants_router
+from src.app.config import settings
 
 from src.sql.migrations.migrations import (
-    audit_logs,
-    users,
     applicants_table,
 )
 
-from src.users.router import router as user_router
 from src.utils.response_builder import make_response
 
 os.makedirs("logs", exist_ok=True)
-app = FastAPI()
+
+app = FastAPI(root_path="/api")
 
 app.add_middleware(BlockMaliciousPayloadMiddleware)
 app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
 
-app.include_router(user_router)
 app.include_router(applicants_router)
 
 
@@ -71,17 +65,7 @@ def root():
     return {"message": "I AM ALIVE"}
 
 
-@app.get("/airflow-health")
-def airflow_health():
-    logger.info("Airflow healthcheck endpoint hit")
-    return {"message": "HITTING AIRFLOW ENDPOINT"}
-
-
 schema_name = "fastapi_db"
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL environment variable is not set")
 
 
 @app.on_event("startup")
@@ -89,7 +73,7 @@ async def initialize_database():
     max_retries = 10
     delay = 3
 
-    url_obj = make_url(DATABASE_URL)
+    url_obj = make_url(settings.database_url)
     db_name = url_obj.database
 
     admin_url = url_obj.set(database="mysql")
@@ -107,8 +91,6 @@ async def initialize_database():
     for attempt in range(1, max_retries + 1):
         try:
             with engine.begin() as conn:
-                conn.execute(text(users))
-                conn.execute(text(audit_logs))
                 conn.execute(text(applicants_table))
             logger.info("Database tables initialized successfully")
             return
