@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     env: str
     sumsub_app_token: str
     sumsub_secret: str
+    superadmin_email: str
+    superadmin_password: str
+    jwt_secret_key: str
+    algorithm: str
 
 
 settings = Settings()

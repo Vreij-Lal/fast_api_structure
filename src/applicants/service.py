@@ -20,6 +20,7 @@ from src.app.constants import (
     X_APP_ACCESS_SIG_HDR,
     SUMSUB_TIMEOUT,
 )
+
 from src.app.mappings import STEP_COLUMN_MAP
 from src.sql.constants.applicant_constants import (
     COL_APPLICANT_ID,
