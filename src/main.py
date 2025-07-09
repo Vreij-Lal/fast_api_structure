@@ -14,14 +14,16 @@ from starlette.status import HTTP_422_UNPROCESSABLE_ENTITY
 
 from src.database.core import engine
 from src.logger import logger
+
 from src.middlewares.rate_limiter import RateLimiterMiddleware
 from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
+
 from src.applicants.router import router as applicants_router
+from src.users.router import router as users_router
+
 from src.app.config import settings
 
-from src.sql.migrations.migrations import (
-    applicants_table,
-)
+from src.sql.migrations.migrations import applicants_table, users_table
 
 from src.utils.response_builder import make_response
 
@@ -33,6 +35,7 @@ app.add_middleware(BlockMaliciousPayloadMiddleware)
 app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
 
 app.include_router(applicants_router)
+app.include_router(users_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -92,14 +95,26 @@ async def initialize_database():
         try:
             with engine.begin() as conn:
                 conn.execute(text(applicants_table))
+                conn.execute(text(users_table))
             logger.info("Database tables initialized successfully")
+
+            from src.database.core import SessionLocal
+            from src.users.service import create_superadmin, create_sumsub_user
+
+            db = SessionLocal()
+            try:
+                create_superadmin(db)
+                create_sumsub_user(db)
+            finally:
+                db.close()
             return
         except (OperationalError, SQLAlchemyError) as e:
             logger.warning(f"Attempt {attempt}/{max_retries} - DB not ready: {e}")
             time.sleep(delay)
+
         except Exception as e:
             logger.error(f"Unexpected error: {e}")
             raise
 
     logger.error("Failed to initialize database after multiple retries")
-    raise RuntimeError("Database init failed")
+    raise RuntimeError("Database initialization failed")

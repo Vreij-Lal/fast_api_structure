@@ -22,3 +22,23 @@ CREATE TABLE IF NOT EXISTS `{applicant.TABLE_APPLICANTS}` (
   UNIQUE KEY `uq_applicants_applicant_id` (`{applicant.COL_APPLICANT_ID}`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
+
+import src.sql.constants.user_constants as user
+
+users_table = f"""
+CREATE TABLE IF NOT EXISTS `{user.TABLE_USERS}` (
+  `{user.COL_ID}`         INT            NOT NULL AUTO_INCREMENT,
+  `{user.COL_FIRST_NAME}` VARCHAR(100)   NOT NULL,
+  `{user.COL_LAST_NAME}`  VARCHAR(100)   NOT NULL,
+  `{user.COL_EMAIL}`      VARCHAR(255)   NOT NULL UNIQUE,
+  `{user.COL_PASSWORD}`   VARCHAR(255)   NOT NULL,
+  `{user.COL_CREATED_AT}` DATETIME(3)    NOT NULL,
+  `{user.COL_CREATED_BY}` INT            NULL,
+  `{user.COL_UPDATED_AT}` DATETIME(3)    NULL,
+  `{user.COL_UPDATED_BY}` INT            NULL,
+  `{user.COL_IS_ACTIVE}`  TINYINT(1)     NOT NULL DEFAULT 1,
+  `{user.COL_TOKEN}`      VARCHAR(500)   NULL,
+  `{user.COL_ROLE}`      VARCHAR(50)    NOT NULL DEFAULT 'user',
+  PRIMARY KEY (`{user.COL_ID}`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
