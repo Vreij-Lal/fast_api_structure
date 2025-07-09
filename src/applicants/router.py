@@ -12,11 +12,16 @@ from src.applicants.service import (
 from src.utils.exceptions import AppError
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
+from src.decorators.sumsub_decorator import require_sumsub
 
 router = APIRouter(prefix="/applicants", tags=["applicants"])
 
 
-@router.post("/create", response_model=GenericResponse[None])
+@router.post(
+    "/create",
+    response_model=GenericResponse[None],
+    dependencies=[Depends(require_sumsub)],
+)
 def api_create_applicant(
     data: ApplicantCreated,
     db: Session = Depends(get_db),
@@ -39,7 +44,11 @@ def api_create_applicant(
         )
 
 
-@router.post("/review", response_model=GenericResponse[None])
+@router.post(
+    "/review",
+    response_model=GenericResponse[None],
+    dependencies=[Depends(require_sumsub)],
+)
 def api_review_applicant(
     data: ApplicantReviewed,
     db: Session = Depends(get_db),
