@@ -71,6 +71,7 @@ def root():
 schema_name = "fastapi_db"
 
 
+##
 @app.on_event("startup")
 async def initialize_database():
     max_retries = 10
