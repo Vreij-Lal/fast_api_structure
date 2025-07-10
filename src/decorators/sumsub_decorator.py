@@ -1,33 +1,68 @@
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import jwt, JWTError
+from sqlalchemy.orm import Session
+import logging
 
 from src.app.config import settings
 from src.app.constants import SUMSUB
+from src.users.service import get_user_by_token
+from src.app.dependencies import get_db
+from src.sql.constants.user_constants import COL_ID, COL_TOKEN, COL_ROLE
+
+logger = logging.getLogger(__name__)
+bearer = HTTPBearer(auto_error=False)
 
 
-def require_sumsub(authorization: str = Header(...)) -> dict:
+def require_sumsub(
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> dict:
 
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    if not creds or creds.scheme.lower() != "bearer":
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authorization header",
+            status.HTTP_401_UNAUTHORIZED, "Missing or invalid Authorization header"
         )
+
+    token = creds.credentials.strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].lstrip()
 
     try:
         payload = jwt.decode(
-            token, settings.jwt_secret_key, algorithms=[settings.algorithm]
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.algorithm],
+            options={
+                "verify_exp": False,
+                "verify_iss": False,
+                "verify_aud": False,
+            },
         )
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
+    except JWTError as e:
+        logger.error(f"JWT validation failed: {e}")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Invalid token: {e}")
 
     if payload.get("role") != SUMSUB:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient privileges")
+
+    try:
+        row = get_user_by_token(db, token)
+    except Exception:
+        row = None
+
+    if not row:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token not found")
+
+    db_role = row[COL_ROLE]
+    if db_role != SUMSUB:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient privileges",
+            status.HTTP_403_FORBIDDEN, "Insufficient privileges (DB role)"
         )
 
-    return payload
+    return {
+        "id": row[COL_ID],
+        "token": row[COL_TOKEN],
+        "role": db_role,
+        **payload,
+    }
