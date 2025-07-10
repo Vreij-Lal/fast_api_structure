@@ -25,7 +25,7 @@ def _hash_password(raw: str) -> str:
 
 def get_user_by_email(session: Session, email: str):
     stmt = text(load_sql("users/get_user_by_email.sql"))
-    return session.execute(stmt, {"email": email}).first()
+    return session.execute(stmt, {"email": email}).mappings().first()
 
 
 def create_user(
