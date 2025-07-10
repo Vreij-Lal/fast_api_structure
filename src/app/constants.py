@@ -10,4 +10,4 @@ SUMSUB_TIMEOUT = 10.0
 CLIENT = "client"
 SUPERADMIN = "superadmin"
 ADMIN = "admin"
-SUMSUB = "SUMSUB"
+SUMSUB = "sumsub"

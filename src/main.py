@@ -68,7 +68,7 @@ def root():
     return {"message": "I AM ALIVE"}
 
 
-schema_name = "fastapi_db"
+schema_name = "mysql"
 
 
 @app.on_event("startup")
