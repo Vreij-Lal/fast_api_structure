@@ -13,10 +13,11 @@ from src.logger import logger
 from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
 from src.utils.jwt_handler import create_access_token
-
+from sqlalchemy.engine import RowMapping
 import src.sql.constants.user_constants as user
 
 from src.app.constants import CLIENT, SUPERADMIN, SUMSUB
+from jose import jwt, JWTError
 
 
 def _hash_password(raw: str) -> str:
@@ -85,7 +86,7 @@ def authenticate_user(session: Session, email: str, raw_password: str) -> str:
 def create_superadmin(session: Session) -> str:
     logger.debug("Checking for existing superadmin")
     try:
-        # 1) fetch any existing superadmin (id + token)
+
         row = (
             session.execute(
                 text(
@@ -99,16 +100,13 @@ def create_superadmin(session: Session) -> str:
             .first()
         )
 
-        # 2) if token already present, reuse it
         if row and row[user.COL_TOKEN]:
             logger.debug("Re‑using existing superadmin token")
             return row[user.COL_TOKEN]
 
-        # determine super_id: existing row without token, or newly inserted
         if row:
             super_id = row[user.COL_ID]
         else:
-            # insert the superadmin row
             logger.info("Bootstrapping superadmin")
             pwd_hash = _hash_password(settings.superadmin_password)
             now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
@@ -145,7 +143,6 @@ def create_superadmin(session: Session) -> str:
                 raise AppError(500, "Superadmin created but not found")
             super_id = new_row[user.COL_ID]
 
-        # 3) mint & store a SUMSUB‐valid token
         token = create_access_token(
             {"sub": settings.superadmin_email, "role": SUMSUB}, expires_delta=None
         )
@@ -164,12 +161,12 @@ def create_superadmin(session: Session) -> str:
 def create_sumsub_user(session: Session) -> str:
     logger.debug("Checking for existing SUMSUB user")
     try:
+
         row = (
             session.execute(
                 text(
                     f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
-                    f"FROM {user.TABLE_USERS} "
-                    f"WHERE {user.COL_ROLE} = :role"
+                    f"FROM {user.TABLE_USERS} WHERE {user.COL_ROLE} = :role"
                 ),
                 {"role": SUMSUB},
             )
@@ -178,22 +175,29 @@ def create_sumsub_user(session: Session) -> str:
         )
 
         if row and row[user.COL_TOKEN]:
-            logger.debug("Re‑using existing SUMSUB token")
-            return row[user.COL_TOKEN]
+            try:
+                jwt.decode(
+                    row[user.COL_TOKEN],
+                    settings.jwt_secret_key,
+                    algorithms=[settings.algorithm],
+                    options={"verify_exp": False},
+                )
+                logger.debug("Reusing valid existing SUMSUB token")
+                return row[user.COL_TOKEN]
+            except JWTError:
+                logger.warning("Existing token invalid, generating new one")
 
-        if row:
-            sumsub_id = row[user.COL_ID]
-        else:
-            logger.info("Bootstrapping SUMSUB user")
+        if not row:
+            logger.info("Creating new SUMSUB service user")
             pwd_hash = _hash_password(settings.sumsub_secret)
             now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-            stmt = text(load_sql("users/create_user.sql"))
+
             session.execute(
-                stmt,
+                text(load_sql("users/create_user.sql")),
                 {
-                    "first_name": "SUMSUB",
+                    "first_name": SUMSUB,
                     "last_name": "Service",
-                    "email": settings.sumsub_app_token,
+                    "email": settings.sumsub_user_email,
                     "password": pwd_hash,
                     "created_at": now,
                     "created_by": None,
@@ -203,32 +207,50 @@ def create_sumsub_user(session: Session) -> str:
             )
             session.commit()
 
-            new_row = (
+            row = (
                 session.execute(
                     text(
-                        f"SELECT {user.COL_ID} "
-                        f"FROM {user.TABLE_USERS} "
-                        f"WHERE {user.COL_EMAIL} = :email"
+                        f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
+                        f"FROM {user.TABLE_USERS} WHERE email = :email"
                     ),
-                    {"email": settings.sumsub_app_token},
+                    {"email": settings.sumsub_user_email},
                 )
                 .mappings()
                 .first()
             )
-            if not new_row:
+            if not row:
                 raise AppError(500, "SUMSUB user created but not found")
-            sumsub_id = new_row[user.COL_ID]
 
         token = create_access_token(
-            {"sub": settings.sumsub_app_token, "role": SUMSUB}, expires_delta=None
+            {"role": SUMSUB, "sub": "sumsub_service"},
+            expires_delta=None,
         )
-        stmt2 = text(load_sql("users/update_user_token.sql"))
-        session.execute(stmt2, {"token": token, "id": sumsub_id})
+
+        session.execute(
+            text(load_sql("users/update_user_token.sql")),
+            {"token": token, "id": row[user.COL_ID]},
+        )
         session.commit()
-        logger.info("SUMSUB token generated & stored")
+        logger.info("SUMSUB token generated and stored")
         return token
 
     except SQLAlchemyError as e:
         session.rollback()
-        logger.exception("Error in create_sumsub_user")
+        logger.exception("Database error in create_sumsub_user")
         handle_sql_error(e, entity="SUMSUB USER")
+    except JWTError as e:
+        session.rollback()
+        logger.error(f"JWT generation failed: {e}")
+        raise AppError(500, "Token generation failed")
+
+
+def get_user_by_token(session: Session, token: str) -> Optional[RowMapping]:
+
+    stmt = text(load_sql("users/get_user_by_token.sql"))
+    try:
+        result = session.execute(stmt, {"token": token})
+        return result.mappings().first()
+    except SQLAlchemyError as e:
+        session.rollback()
+        handle_sql_error(e, entity="USER")
+        return None
