@@ -105,7 +105,8 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             session.commit()
             logger.info(f"Applicant reviewed successfully: {data.applicantId}")
         else:
-            reject_labels_str = concat_reject_labels(data.reviewResult.rejectLabels)
+            labels = data.reviewResult.get("rejectLabels", [])
+            reject_labels_str = concat_reject_labels(labels)
             logger.debug(
                 f"Reject labels for applicant {data.applicantId}: "
                 f"{reject_labels_str}"
