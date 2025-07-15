@@ -9,5 +9,6 @@ SET
   identity_verification_status = :identity_verification_status,
   proof_of_residence_status = :proof_of_residence_status,
   updated_at       = :updated_at,
-  updated_by       = :updated_by
+  updated_by       = :updated_by,
+  reject_labels    = :reject_labels
 WHERE applicant_id = :applicant_id;

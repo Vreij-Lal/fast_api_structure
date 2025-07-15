@@ -23,7 +23,7 @@ from src.users.router import router as users_router
 
 from src.app.config import settings
 
-from src.sql.migrations.migrations import applicants_table, users_table
+from src.sql.migrations.migrations import sumsub_applicants_table, users_table
 
 from src.utils.response_builder import make_response
 
@@ -95,7 +95,7 @@ async def initialize_database():
     for attempt in range(1, max_retries + 1):
         try:
             with engine.begin() as conn:
-                conn.execute(text(applicants_table))
+                conn.execute(text(sumsub_applicants_table))
                 conn.execute(text(users_table))
             logger.info("Database tables initialized successfully")
 
