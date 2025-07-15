@@ -69,6 +69,7 @@ def root():
 
 
 schema_name = settings.schema_name
+###
 
 
 @app.on_event("startup")
