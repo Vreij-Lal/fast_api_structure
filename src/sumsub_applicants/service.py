@@ -1,8 +1,8 @@
 from src.app.config import settings
 from datetime import datetime
-import time, hmac, hashlib, json, httpx
+import time, hmac, hashlib, httpx
 
-from typing import Any, Dict, Union
+from typing import Any, Dict, Union, Sequence
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -40,6 +40,7 @@ from src.sql.constants.sumsub_applicants_constants import (
     COL_UPDATED_AT,
     COL_UPDATED_BY,
     COL_IS_ACTIVE,
+    COL_REJECT_LABEL,
 )
 
 
@@ -47,7 +48,7 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
     user_id = get_current_user_id()
     logger.debug(f"Creating applicant with data: {data}")
     try:
-        stmt = text(load_sql("applicants/create_sumsub_applicant.sql"))
+        stmt = text(load_sql("sumsub_applicants/create_sumsub_applicant.sql"))
         session.execute(
             stmt,
             {
@@ -82,27 +83,46 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
 
         user_id = get_current_user_id()
         green = is_review_answer_green(data.reviewResult)
-        stmt = text(load_sql("applicants/update_sumsub_applicant.sql"))
-
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
         result_str = "GREEN" if green else "RED"
 
-        params = {
-            COL_APPLICANT_ID: data.applicantId,
-            COL_EVENT_TYPE: data.type,
-            COL_REVIEW_STATUS: data.reviewStatus,
-            COL_REVIEW_RESULT: result_str,
-            COL_CREATED_AT: data.created_at,
-            COL_UPDATED_AT: datetime.utcnow(),
-            COL_UPDATED_BY: user_id,
-            COL_IS_ACTIVE: True,
-        }
+        if result_str == "GREEN":
+            params = {
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EVENT_TYPE: data.type,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: result_str,
+                COL_CREATED_AT: data.created_at,
+                COL_UPDATED_AT: datetime.now(),
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
+            }
 
-        for _, col_name in STEP_COLUMN_MAP.items():
-            params[col_name] = result_str if green else None
+            for _, col_name in STEP_COLUMN_MAP.items():
+                params[col_name] = result_str if green else None
 
-        session.execute(stmt, params)
-        session.commit()
-        logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+            session.execute(stmt, params)
+            session.commit()
+            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+        else:
+            reject_labels_str = concat_reject_labels(data.reviewResult.rejectLabels)
+            logger.debug(
+                f"Reject labels for applicant {data.applicantId}: "
+                f"{reject_labels_str}"
+            )
+            params = {
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EVENT_TYPE: data.type,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: result_str,
+                COL_REJECT_LABEL: reject_labels_str,
+                COL_CREATED_AT: data.created_at,
+                COL_UPDATED_AT: datetime.now(),
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
+            }
+            session.execute(stmt, params)
+            session.commit()
 
         try:
             check_sumsub_applicant_steps(session, data.applicantId)
@@ -154,7 +174,7 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
             if ans in ("GREEN", "RED"):
                 step_values[step] = ans
 
-        stmt = text(load_sql("applicants/update_sumsub_applicant_steps.sql"))
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
         params = {
             COL_APPLICANT_ID: applicant_id,
             COL_UPDATED_AT: datetime.utcnow(),
@@ -177,6 +197,7 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         handle_sql_error(e, entity="Applicant")
 
 
+"""
 def is_review_answer_green(review_result: Union[str, Dict[str, Any]]) -> bool:
 
     if isinstance(review_result, str):
@@ -188,3 +209,19 @@ def is_review_answer_green(review_result: Union[str, Dict[str, Any]]) -> bool:
         return False
 
     return review_result.get("reviewAnswer") == "GREEN"
+"""
+
+
+def is_review_answer_green(review_result):
+    if review_result.get("reviewAnswer") == "GREEN":
+        return True
+    nested = review_result.get("reviewResult")
+    if isinstance(nested, dict) and nested.get("reviewAnswer") == "GREEN":
+        return True
+    return False
+
+
+def concat_reject_labels(labels: Sequence[str]) -> str:
+    if not labels:
+        return ""
+    return ",".join(labels)
