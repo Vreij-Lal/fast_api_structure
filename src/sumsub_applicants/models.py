@@ -51,3 +51,7 @@ class ApplicantReviewed(BaseModel):
     @property
     def created_at(self) -> datetime:
         return datetime.fromtimestamp(self.createdAtMs / 1000.0)
+
+
+class SumsubStatusRequest(BaseModel):
+    applicant_id: str

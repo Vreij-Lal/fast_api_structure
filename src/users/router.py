@@ -9,12 +9,17 @@ from src.users.service import create_user, authenticate_user
 from src.utils.exceptions import AppError
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
+from src.decorators.superadmin_decorator import require_superadmin
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.post("/signup", response_model=GenericResponse[dict])
-def api_signup(user: UserCreate, db: Session = Depends(get_db)):
+@router.post(
+    "/create",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_superadmin)],
+)
+async def api_create_user(user: UserCreate, db: Session = Depends(get_db)):
     try:
         token = create_user(db, user)
         return JSONResponse(
@@ -34,7 +39,7 @@ def api_signup(user: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=GenericResponse[dict])
-def api_login(creds: UserLogin, db: Session = Depends(get_db)):
+async def api_login(creds: UserLogin, db: Session = Depends(get_db)):
     try:
         token = authenticate_user(db, creds.email, creds.password)
         return JSONResponse(

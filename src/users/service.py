@@ -5,23 +5,43 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-
-from src.app.config import settings
-from src.database.core import load_sql
-from src.users.models import UserCreate
 from src.logger import logger
 from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
 from src.utils.jwt_handler import create_access_token
 from sqlalchemy.engine import RowMapping
-import src.sql.constants.user_constants as user
+import src.sql.constants.users_constants as user
 
-from src.app.constants import CLIENT, SUPERADMIN, SUMSUB
+from src.app.constants import SUPERADMIN, SUMSUB
 from jose import jwt, JWTError
+import os
+import hashlib
+import binascii
+from src.app.config import settings
+from src.database.core import load_sql
+from src.users.models import UserCreate
+import hmac
+
+PEPPER = settings.password_pepper.encode("utf-8")
 
 
-def _hash_password(raw: str) -> str:
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def hash_password(password: str, salt: bytes | None = None) -> tuple[str, str]:
+    if salt is None:
+        salt = os.urandom(16)
+
+    dk = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8") + PEPPER,
+        salt,
+        iterations=100_000,
+    )
+    return binascii.hexlify(salt).decode("utf-8"), binascii.hexlify(dk).decode("utf-8")
+
+
+def verify_password(password: str, salt_hex: str, hash_hex: str) -> bool:
+    salt = binascii.unhexlify(salt_hex.encode("utf-8"))
+    _, new_hash = hash_password(password, salt)
+    return hmac.compare_digest(new_hash, hash_hex)
 
 
 def get_user_by_email(session: Session, email: str):
@@ -33,10 +53,13 @@ def create_user(
     session: Session, data: UserCreate, created_by: Optional[int] = None
 ) -> str:
     logger.debug(f"Creating user: {data.email}")
+    from src.app.context import get_current_user_id
+
+    created_by = get_current_user_id()
     if get_user_by_email(session, data.email):
         raise AppError(400, "Email already registered.")
 
-    pwd_hash = _hash_password(data.password)
+    salt_hex, pwd_hash = hash_password(data.password)
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
     try:
@@ -47,15 +70,37 @@ def create_user(
                 "first_name": data.first_name,
                 "last_name": data.last_name,
                 "email": data.email,
+                "salt": salt_hex,
                 "password": pwd_hash,
                 "created_at": now,
                 "created_by": created_by,
                 "is_active": True,
-                "role": CLIENT,
+                "role": data.role,
             },
         )
         session.commit()
         logger.info(f"User created: {data.email}")
+
+        row = (
+            session.execute(
+                text("SELECT id FROM users WHERE email = :email"),
+                {"email": data.email},
+            )
+            .mappings()
+            .first()
+        )
+        if not row:
+            raise AppError(500, "User created but not found")
+        user_id = row["id"]
+
+        token = create_access_token(
+            {"sub": data.email, "role": data.role}, expires_delta=None
+        )
+
+        stmt2 = text(load_sql("users/update_user_token.sql"))
+        session.execute(stmt2, {"token": token, "id": user_id})
+        session.commit()
+
         return authenticate_user(session, data.email, data.password)
 
     except SQLAlchemyError as e:
@@ -67,7 +112,9 @@ def create_user(
 def authenticate_user(session: Session, email: str, raw_password: str) -> str:
     logger.debug(f"Authenticating user: {email}")
     row = get_user_by_email(session, email)
-    if not row or row[user.COL_PASSWORD] != _hash_password(raw_password):
+    if not row or not verify_password(
+        raw_password, row[user.COL_SALT], row[user.COL_PASSWORD]
+    ):
         raise AppError(401, "Invalid credentials.")
 
     existing = row[user.COL_TOKEN]
@@ -108,7 +155,7 @@ def create_superadmin(session: Session) -> str:
             super_id = row[user.COL_ID]
         else:
             logger.info("Bootstrapping superadmin")
-            pwd_hash = _hash_password(settings.superadmin_password)
+            salt_hex, pwd_hash = hash_password(settings.superadmin_password)
             now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
             stmt = text(load_sql("users/create_user.sql"))
             session.execute(
@@ -117,6 +164,7 @@ def create_superadmin(session: Session) -> str:
                     "first_name": "Super",
                     "last_name": "Admin",
                     "email": settings.superadmin_email,
+                    "salt": salt_hex,
                     "password": pwd_hash,
                     "created_at": now,
                     "created_by": None,
@@ -125,8 +173,6 @@ def create_superadmin(session: Session) -> str:
                 },
             )
             session.commit()
-
-            # fetch the new ID
             new_row = (
                 session.execute(
                     text(
@@ -144,12 +190,12 @@ def create_superadmin(session: Session) -> str:
             super_id = new_row[user.COL_ID]
 
         token = create_access_token(
-            {"sub": settings.superadmin_email, "role": SUMSUB}, expires_delta=None
+            {"sub": settings.superadmin_email, "role": SUPERADMIN}, expires_delta=None
         )
         stmt2 = text(load_sql("users/update_user_token.sql"))
         session.execute(stmt2, {"token": token, "id": super_id})
         session.commit()
-        logger.info("Superadmin token generated & stored")
+        logger.info("token generated & stored")
         return token
 
     except SQLAlchemyError as e:
@@ -189,7 +235,7 @@ def create_sumsub_user(session: Session) -> str:
 
         if not row:
             logger.info("Creating new SUMSUB service user")
-            pwd_hash = _hash_password(settings.sumsub_secret)
+            salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
             now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
             session.execute(
@@ -198,6 +244,7 @@ def create_sumsub_user(session: Session) -> str:
                     "first_name": SUMSUB,
                     "last_name": "Service",
                     "email": settings.sumsub_user_email,
+                    "salt": salt_hex,
                     "password": pwd_hash,
                     "created_at": now,
                     "created_by": None,

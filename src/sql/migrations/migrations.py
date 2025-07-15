@@ -1,7 +1,7 @@
-import src.sql.constants.applicant_constants as applicant
+import src.sql.constants.sumsub_applicants_constants as applicant
 
 applicants_table = f"""
-CREATE TABLE IF NOT EXISTS `{applicant.TABLE_APPLICANTS}` (
+CREATE TABLE IF NOT EXISTS `{applicant.TABLE_SUMSUB_APPLICANTS}` (
   `{applicant.COL_ID}` INT NOT NULL AUTO_INCREMENT,
   `{applicant.COL_APPLICANT_ID}` CHAR(24) NOT NULL COMMENT 'External applicantId',
   `{applicant.COL_INSPECTION_ID}` CHAR(24) NULL,
@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS `{applicant.TABLE_APPLICANTS}` (
   `{applicant.COL_REVIEW_STATUS}` VARCHAR(50) NULL,
   `{applicant.COL_REVIEW_RESULT}` VARCHAR(50) NULL,
   `{applicant.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{applicant.COL_CREATED_BY}` INT            NULL,
+  `{applicant.COL_UPDATED_AT}` DATETIME(3)    NULL,
+  `{applicant.COL_UPDATED_BY}` INT            NULL,
+  `{applicant.COL_IS_ACTIVE}` TINYINT(1)      NOT NULL DEFAULT 1,
   `{applicant.COL_CLIENT_ID}` VARCHAR(255) NULL,
   `{applicant.COL_SANDBOX_MODE}` TINYINT(1) NOT NULL DEFAULT 0,
   `{applicant.COL_PHONE_VERIFICATION_STATUS}` VARCHAR(50) NULL,
@@ -23,7 +27,7 @@ CREATE TABLE IF NOT EXISTS `{applicant.TABLE_APPLICANTS}` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
 
-import src.sql.constants.user_constants as user
+import src.sql.constants.users_constants as user
 
 users_table = f"""
 CREATE TABLE IF NOT EXISTS `{user.TABLE_USERS}` (
@@ -31,6 +35,7 @@ CREATE TABLE IF NOT EXISTS `{user.TABLE_USERS}` (
   `{user.COL_FIRST_NAME}` VARCHAR(100)   NOT NULL,
   `{user.COL_LAST_NAME}`  VARCHAR(100)   NOT NULL,
   `{user.COL_EMAIL}`      VARCHAR(255)   NOT NULL UNIQUE,
+  `{user.COL_SALT}`       VARCHAR(32)    NOT NULL,
   `{user.COL_PASSWORD}`   VARCHAR(255)   NOT NULL,
   `{user.COL_CREATED_AT}` DATETIME(3)    NOT NULL,
   `{user.COL_CREATED_BY}` INT            NULL,
