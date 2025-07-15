@@ -8,13 +8,14 @@ from src.app.config import settings
 from src.app.constants import SUMSUB
 from src.users.service import get_user_by_token
 from src.app.dependencies import get_db
-from src.sql.constants.user_constants import COL_ID, COL_TOKEN, COL_ROLE
+from src.sql.constants.users_constants import COL_ID, COL_TOKEN, COL_ROLE
+from src.app.context import t_current_user_id
 
 logger = logging.getLogger(__name__)
 bearer = HTTPBearer(auto_error=False)
 
 
-def require_sumsub(
+async def require_sumsub(
     creds: HTTPAuthorizationCredentials = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -56,10 +57,9 @@ def require_sumsub(
 
     db_role = row[COL_ROLE]
     if db_role != SUMSUB:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Insufficient privileges (DB role)"
-        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient privileges")
 
+    t_current_user_id.set(row[COL_ID])
     return {
         "id": row[COL_ID],
         "token": row[COL_TOKEN],

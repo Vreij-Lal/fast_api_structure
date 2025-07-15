@@ -1,4 +1,4 @@
-INSERT INTO applicants (
+INSERT INTO sumsub_applicants (
   applicant_id,
   external_user_id,
   client_id,
@@ -9,7 +9,11 @@ INSERT INTO applicants (
   event_type,
   created_at,
   review_status,
-  review_result
+  review_result,
+  created_by,
+  updated_at,
+  updated_by,
+  is_active
 ) VALUES (
   :applicant_id,
   :external_user_id,
@@ -21,7 +25,11 @@ INSERT INTO applicants (
   :event_type,
   :created_at,
   :review_status,
-  :review_result
+  :review_result,
+  :created_by,
+  :updated_at,
+  :updated_by,
+  :is_active
 )
 ON DUPLICATE KEY UPDATE
   external_user_id = VALUES(external_user_id),
@@ -33,4 +41,8 @@ ON DUPLICATE KEY UPDATE
   event_type       = VALUES(event_type),
   created_at       = VALUES(created_at),
   review_status    = VALUES(review_status),
-  review_result    = VALUES(review_result);
+  review_result    = VALUES(review_result),
+  updated_at       = VALUES(updated_at),
+  updated_by       = VALUES(updated_by),
+  is_active        = VALUES(is_active),
+  created_by       = VALUES(created_by)

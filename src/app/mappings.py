@@ -1,4 +1,4 @@
-from src.sql.constants.applicant_constants import (
+from src.sql.constants.sumsub_applicants_constants import (
     COL_PHONE_VERIFICATION_STATUS,
     COL_QUESTIONNAIRE_STATUS,
     COL_IDENTITY_VERIFICATION_STATUS,

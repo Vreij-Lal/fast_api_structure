@@ -1,4 +1,5 @@
 from src.app.config import settings
+from datetime import datetime
 import time, hmac, hashlib, json, httpx
 
 from typing import Any, Dict, Union
@@ -7,10 +8,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.database.core import load_sql
-from src.applicants.models import ApplicantCreated, ApplicantReviewed
+from src.sumsub_applicants.models import ApplicantCreated, ApplicantReviewed
 from src.logger import logger
 from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
+from src.app.context import get_current_user_id
 
 from src.app.constants import (
     SUMSUB_BASE_URL,
@@ -22,7 +24,7 @@ from src.app.constants import (
 )
 
 from src.app.mappings import STEP_COLUMN_MAP
-from src.sql.constants.applicant_constants import (
+from src.sql.constants.sumsub_applicants_constants import (
     COL_APPLICANT_ID,
     COL_EXTERNAL_USER_ID,
     COL_CLIENT_ID,
@@ -34,13 +36,18 @@ from src.sql.constants.applicant_constants import (
     COL_CREATED_AT,
     COL_REVIEW_STATUS,
     COL_REVIEW_RESULT,
+    COL_CREATED_BY,
+    COL_UPDATED_AT,
+    COL_UPDATED_BY,
+    COL_IS_ACTIVE,
 )
 
 
-def create_applicant(session: Session, data: ApplicantCreated) -> None:
+def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
+    user_id = get_current_user_id()
     logger.debug(f"Creating applicant with data: {data}")
     try:
-        stmt = text(load_sql("applicants/create_applicant.sql"))
+        stmt = text(load_sql("applicants/create_sumsub_applicant.sql"))
         session.execute(
             stmt,
             {
@@ -55,6 +62,10 @@ def create_applicant(session: Session, data: ApplicantCreated) -> None:
                 COL_CREATED_AT: data.created_at,
                 COL_REVIEW_STATUS: data.reviewStatus,
                 COL_REVIEW_RESULT: None,
+                COL_CREATED_BY: user_id,
+                COL_UPDATED_AT: data.created_at,
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
             },
         )
         session.commit()
@@ -65,11 +76,13 @@ def create_applicant(session: Session, data: ApplicantCreated) -> None:
         handle_sql_error(e, entity="Applicant")
 
 
-def review_applicant(session: Session, data: ApplicantReviewed) -> None:
+def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
     logger.debug(f"Reviewing applicant with data: {data}")
     try:
+
+        user_id = get_current_user_id()
         green = is_review_answer_green(data.reviewResult)
-        stmt = text(load_sql("applicants/update_applicant.sql"))
+        stmt = text(load_sql("applicants/update_sumsub_applicant.sql"))
 
         result_str = "GREEN" if green else "RED"
 
@@ -79,6 +92,9 @@ def review_applicant(session: Session, data: ApplicantReviewed) -> None:
             COL_REVIEW_STATUS: data.reviewStatus,
             COL_REVIEW_RESULT: result_str,
             COL_CREATED_AT: data.created_at,
+            COL_UPDATED_AT: datetime.utcnow(),
+            COL_UPDATED_BY: user_id,
+            COL_IS_ACTIVE: True,
         }
 
         for _, col_name in STEP_COLUMN_MAP.items():
@@ -89,7 +105,7 @@ def review_applicant(session: Session, data: ApplicantReviewed) -> None:
         logger.info(f"Applicant reviewed successfully: {data.applicantId}")
 
         try:
-            check_sumsub_steps(session, data.applicantId)
+            check_sumsub_applicant_steps(session, data.applicantId)
             logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
         except AppError as e:
             logger.error(f"Failed to sync SumSub steps after review: {e}")
@@ -102,7 +118,7 @@ def review_applicant(session: Session, data: ApplicantReviewed) -> None:
         handle_sql_error(e, entity="Applicant")
 
 
-def check_sumsub_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
+def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
         token = settings.sumsub_app_token
@@ -138,8 +154,12 @@ def check_sumsub_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
             if ans in ("GREEN", "RED"):
                 step_values[step] = ans
 
-        stmt = text(load_sql("applicants/update_applicant_steps.sql"))
-        params = {COL_APPLICANT_ID: applicant_id}
+        stmt = text(load_sql("applicants/update_sumsub_applicant_steps.sql"))
+        params = {
+            COL_APPLICANT_ID: applicant_id,
+            COL_UPDATED_AT: datetime.utcnow(),
+            COL_UPDATED_BY: get_current_user_id(),
+        }
         for step, col in STEP_COLUMN_MAP.items():
             params[col] = step_values[step]
 

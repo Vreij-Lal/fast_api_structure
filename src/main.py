@@ -18,7 +18,7 @@ from src.logger import logger
 from src.middlewares.rate_limiter import RateLimiterMiddleware
 from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
 
-from src.applicants.router import router as applicants_router
+from src.sumsub_applicants.router import router as sumsub_applicants_router
 from src.users.router import router as users_router
 
 from src.app.config import settings
@@ -34,7 +34,7 @@ app = FastAPI(root_path="/api")
 app.add_middleware(BlockMaliciousPayloadMiddleware)
 app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
 
-app.include_router(applicants_router)
+app.include_router(sumsub_applicants_router)
 app.include_router(users_router)
 
 
@@ -68,10 +68,9 @@ def root():
     return {"message": "I AM ALIVE"}
 
 
-schema_name = "fastapi_db"
+schema_name = settings.schema_name
 
 
-##
 @app.on_event("startup")
 async def initialize_database():
     max_retries = 10

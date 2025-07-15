@@ -1,4 +1,4 @@
-UPDATE applicants
+UPDATE sumsub_applicants
 SET
   event_type     = :event_type,
   review_status  = :review_status,
@@ -7,5 +7,7 @@ SET
   phone_verification_status = :phone_verification_status,
   questionnaire_status = :questionnaire_status,
   identity_verification_status = :identity_verification_status,
-  proof_of_residence_status = :proof_of_residence_status
+  proof_of_residence_status = :proof_of_residence_status,
+  updated_at       = :updated_at,
+  updated_by       = :updated_by
 WHERE applicant_id = :applicant_id;

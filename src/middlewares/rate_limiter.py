@@ -23,7 +23,6 @@ class RateLimiterMiddleware:
         now = time.time()
         access_times = self.access_log[ip]
 
-        # Clear old timestamps
         while access_times and now - access_times[0] > self.period:
             access_times.popleft()
 
