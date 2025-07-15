@@ -1,4 +1,4 @@
-TABLE_APPLICANTS = "applicants"
+TABLE_SUMSUB_APPLICANTS = "sumsub_applicants"
 
 COL_ID = "id"
 COL_APPLICANT_ID = "applicant_id"
@@ -16,3 +16,7 @@ COL_PHONE_VERIFICATION_STATUS = "phone_verification_status"
 COL_QUESTIONNAIRE_STATUS = "questionnaire_status"
 COL_IDENTITY_VERIFICATION_STATUS = "identity_verification_status"
 COL_PROOF_OF_RESIDENCE_STATUS = "proof_of_residence_status"
+COL_CREATED_BY = "created_by"
+COL_UPDATED_AT = "updated_at"
+COL_UPDATED_BY = "updated_by"
+COL_IS_ACTIVE = "is_active"

@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    schema_name: str
     env: str
     sumsub_app_token: str
     sumsub_secret: str
@@ -17,6 +18,7 @@ class Settings(BaseSettings):
     superadmin_password: str
     jwt_secret_key: str
     algorithm: str
+    password_pepper: str
 
 
 settings = Settings()
