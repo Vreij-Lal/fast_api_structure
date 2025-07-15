@@ -1,6 +1,6 @@
 import src.sql.constants.sumsub_applicants_constants as applicant
 
-applicants_table = f"""
+sumsub_applicants_table = f"""
 CREATE TABLE IF NOT EXISTS `{applicant.TABLE_SUMSUB_APPLICANTS}` (
   `{applicant.COL_ID}` INT NOT NULL AUTO_INCREMENT,
   `{applicant.COL_APPLICANT_ID}` CHAR(24) NOT NULL COMMENT 'External applicantId',
@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `{applicant.TABLE_SUMSUB_APPLICANTS}` (
   `{applicant.COL_QUESTIONNAIRE_STATUS}` VARCHAR(50) NULL,
   `{applicant.COL_IDENTITY_VERIFICATION_STATUS}` VARCHAR(50) NULL,
   `{applicant.COL_PROOF_OF_RESIDENCE_STATUS}` VARCHAR(50) NULL,
+  `{applicant.COL_REJECT_LABEL}` VARCHAR(255) NULL,
   PRIMARY KEY (`{applicant.COL_ID}`),
   UNIQUE KEY `uq_applicants_applicant_id` (`{applicant.COL_APPLICANT_ID}`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
