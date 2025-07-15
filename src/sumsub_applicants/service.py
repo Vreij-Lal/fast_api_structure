@@ -41,6 +41,10 @@ from src.sql.constants.sumsub_applicants_constants import (
     COL_UPDATED_BY,
     COL_IS_ACTIVE,
     COL_REJECT_LABEL,
+    COL_PHONE_VERIFICATION_STATUS,
+    COL_QUESTIONNAIRE_STATUS,
+    COL_IDENTITY_VERIFICATION_STATUS,
+    COL_PROOF_OF_RESIDENCE_STATUS,
 )
 
 
@@ -96,6 +100,7 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
                 COL_UPDATED_AT: datetime.now(),
                 COL_UPDATED_BY: user_id,
                 COL_IS_ACTIVE: True,
+                COL_REJECT_LABEL: None,
             }
 
             for _, col_name in STEP_COLUMN_MAP.items():
@@ -111,6 +116,7 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
                 f"Reject labels for applicant {data.applicantId}: "
                 f"{reject_labels_str}"
             )
+
             params = {
                 COL_APPLICANT_ID: data.applicantId,
                 COL_EVENT_TYPE: data.type,
@@ -122,8 +128,12 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
                 COL_UPDATED_BY: user_id,
                 COL_IS_ACTIVE: True,
             }
+            for _, col_name in STEP_COLUMN_MAP.items():
+                params[col_name] = result_str if green else None
+
             session.execute(stmt, params)
             session.commit()
+            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
 
         try:
             check_sumsub_applicant_steps(session, data.applicantId)
