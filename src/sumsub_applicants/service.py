@@ -185,6 +185,7 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
             step_values[step] = ans
         #            if ans in ("GREEN", "RED"):
         #                step_values[step] = ans
+        logger.info("All step values: %s", step_values)
 
         stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
         params = {
