@@ -182,8 +182,9 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
 
         for step in STEP_COLUMN_MAP.keys():
             ans = data.get(step, {}).get("reviewResult", {}).get("reviewAnswer")
-            if ans in ("GREEN", "RED"):
-                step_values[step] = ans
+            step_values[step] = ans
+        #            if ans in ("GREEN", "RED"):
+        #                step_values[step] = ans
 
         stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
         params = {
