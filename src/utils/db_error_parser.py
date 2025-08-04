@@ -1,3 +1,4 @@
+"""
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.utils.exceptions import AppError
@@ -35,3 +36,4 @@ def handle_sql_error(e: SQLAlchemyError, entity: str = "Record") -> None:
         )
     else:
         raise AppError("Unexpected database error occurred.", 500)
+"""

@@ -1,18 +1,17 @@
 from datetime import datetime
 import hashlib
 
-from typing import Optional
+from typing import Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from src.logger import logger
-from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
 from src.utils.jwt_handler import create_access_token
 from sqlalchemy.engine import RowMapping
 import src.sql.constants.users_constants as user
 
-from src.app.constants import SUPERADMIN, SUMSUB
+from src.app.constants import SUMSUB, SUPERADMIN
 from jose import jwt, JWTError
 import os
 import hashlib
@@ -21,6 +20,15 @@ from src.app.config import settings
 from src.database.core import load_sql
 from src.users.models import UserCreate
 import hmac
+
+from src.users.models import (
+    UserCreate,
+    UserResponse,
+    TokenResponse,
+    UserCreateResponse,
+)
+from src.app.mappings import map_user_row_to_response
+import src.sql.constants.users_constants as user_constants
 
 PEPPER = settings.password_pepper.encode("utf-8")
 
@@ -51,7 +59,7 @@ def get_user_by_email(session: Session, email: str):
 
 def create_user(
     session: Session, data: UserCreate, created_by: Optional[int] = None
-) -> str:
+) -> Tuple[UserCreateResponse, TokenResponse]:
     logger.debug(f"Creating user: {data.email}")
     from src.app.context import get_current_user_id
 
@@ -60,7 +68,7 @@ def create_user(
         raise AppError(400, "Email already registered.")
 
     salt_hex, pwd_hash = hash_password(data.password)
-    now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    now = datetime.now()
 
     try:
         stmt = text(load_sql("users/create_user.sql"))
@@ -81,127 +89,83 @@ def create_user(
         session.commit()
         logger.info(f"User created: {data.email}")
 
-        row = (
+        user_row = (
             session.execute(
-                text("SELECT id FROM users WHERE email = :email"),
+                text(
+                    f"""
+                SELECT {user_constants.COL_ID}, 
+                       {user_constants.COL_EMAIL}, 
+                       {user_constants.COL_CREATED_AT}
+                FROM {user_constants.TABLE_USERS} 
+                WHERE {user_constants.COL_EMAIL} = :email
+            """
+                ),
                 {"email": data.email},
             )
             .mappings()
             .first()
         )
-        if not row:
+
+        if not user_row:
             raise AppError(500, "User created but not found")
-        user_id = row["id"]
 
         token = create_access_token(
             {"sub": data.email, "role": data.role}, expires_delta=None
         )
 
         stmt2 = text(load_sql("users/update_user_token.sql"))
-        session.execute(stmt2, {"token": token, "id": user_id})
+        session.execute(stmt2, {"token": token, "id": user_row[user_constants.COL_ID]})
         session.commit()
 
-        return authenticate_user(session, data.email, data.password)
+        return (
+            UserCreateResponse(
+                id=user_row[user_constants.COL_ID],
+                email=user_row[user_constants.COL_EMAIL],
+                created_at=user_row[user_constants.COL_CREATED_AT],
+            ),
+            TokenResponse(access_token=token),
+        )
 
     except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Error creating user")
+        # handle_sql_error(e, entity="User")
         session.rollback()
-        logger.exception("Error creating user")
-        handle_sql_error(e, entity="User")
+        logger.exception("Database error during applicant creation")
+        raise
 
 
-def authenticate_user(session: Session, email: str, raw_password: str) -> str:
+def authenticate_user(session: Session, email: str, raw_password: str) -> TokenResponse:
     logger.debug(f"Authenticating user: {email}")
-    row = get_user_by_email(session, email)
-    if not row or not verify_password(
-        raw_password, row[user.COL_SALT], row[user.COL_PASSWORD]
+    user_row = get_user_by_email(session, email)
+
+    if not user_row or not verify_password(
+        raw_password,
+        user_row[user_constants.COL_SALT],
+        user_row[user_constants.COL_PASSWORD],
     ):
         raise AppError(401, "Invalid credentials.")
-
-    existing = row[user.COL_TOKEN]
-    if existing:
-        logger.debug(f"Re‑using existing token for {email}")
-        return existing
+    if user_row[user_constants.COL_TOKEN]:
+        try:
+            jwt.decode(
+                user_row[user_constants.COL_TOKEN],
+                settings.jwt_secret_key,
+                algorithms=[settings.algorithm],
+                options={"verify_exp": False},
+            )
+            logger.debug(f"Reusing existing token for {email}")
+            return TokenResponse(access_token=user_row[user_constants.COL_TOKEN])
+        except JWTError:
+            logger.debug("Existing token invalid, generating new one")
 
     token = create_access_token({"sub": email}, expires_delta=None)
+
     stmt = text(load_sql("users/update_user_token.sql"))
-    session.execute(stmt, {"token": token, "id": row[user.COL_ID]})
+    session.execute(stmt, {"token": token, "id": user_row[user_constants.COL_ID]})
     session.commit()
-    logger.info(f"Stored new permanent token for {email}")
-    return token
 
-
-def create_superadmin(session: Session) -> str:
-    logger.debug("Checking for existing superadmin")
-    try:
-
-        row = (
-            session.execute(
-                text(
-                    f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
-                    f"FROM {user.TABLE_USERS} "
-                    f"WHERE {user.COL_ROLE} = :role"
-                ),
-                {"role": SUPERADMIN},
-            )
-            .mappings()
-            .first()
-        )
-
-        if row and row[user.COL_TOKEN]:
-            logger.debug("Re‑using existing superadmin token")
-            return row[user.COL_TOKEN]
-
-        if row:
-            super_id = row[user.COL_ID]
-        else:
-            logger.info("Bootstrapping superadmin")
-            salt_hex, pwd_hash = hash_password(settings.superadmin_password)
-            now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-            stmt = text(load_sql("users/create_user.sql"))
-            session.execute(
-                stmt,
-                {
-                    "first_name": "Super",
-                    "last_name": "Admin",
-                    "email": settings.superadmin_email,
-                    "salt": salt_hex,
-                    "password": pwd_hash,
-                    "created_at": now,
-                    "created_by": None,
-                    "is_active": True,
-                    "role": SUPERADMIN,
-                },
-            )
-            session.commit()
-            new_row = (
-                session.execute(
-                    text(
-                        f"SELECT {user.COL_ID} "
-                        f"FROM {user.TABLE_USERS} "
-                        f"WHERE {user.COL_EMAIL} = :email"
-                    ),
-                    {"email": settings.superadmin_email},
-                )
-                .mappings()
-                .first()
-            )
-            if not new_row:
-                raise AppError(500, "Superadmin created but not found")
-            super_id = new_row[user.COL_ID]
-
-        token = create_access_token(
-            {"sub": settings.superadmin_email, "role": SUPERADMIN}, expires_delta=None
-        )
-        stmt2 = text(load_sql("users/update_user_token.sql"))
-        session.execute(stmt2, {"token": token, "id": super_id})
-        session.commit()
-        logger.info("token generated & stored")
-        return token
-
-    except SQLAlchemyError as e:
-        session.rollback()
-        logger.exception("Error in create_superadmin")
-        handle_sql_error(e, entity="Superadmin")
+    logger.info(f"Stored new token for {email}")
+    return TokenResponse(access_token=token)
 
 
 def create_sumsub_user(session: Session) -> str:
@@ -236,7 +200,7 @@ def create_sumsub_user(session: Session) -> str:
         if not row:
             logger.info("Creating new SUMSUB service user")
             salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
-            now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+            now = datetime.now()
 
             session.execute(
                 text(load_sql("users/create_user.sql")),
@@ -282,9 +246,12 @@ def create_sumsub_user(session: Session) -> str:
         return token
 
     except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Database error in create_sumsub_user")
+        # handle_sql_error(e, entity="SUMSUB USER")
         session.rollback()
         logger.exception("Database error in create_sumsub_user")
-        handle_sql_error(e, entity="SUMSUB USER")
+        raise
     except JWTError as e:
         session.rollback()
         logger.error(f"JWT generation failed: {e}")
@@ -298,6 +265,100 @@ def get_user_by_token(session: Session, token: str) -> Optional[RowMapping]:
         result = session.execute(stmt, {"token": token})
         return result.mappings().first()
     except SQLAlchemyError as e:
+        # session.rollback()
+        # handle_sql_error(e, entity="USER")
+        # return None
         session.rollback()
-        handle_sql_error(e, entity="USER")
-        return None
+        raise
+
+
+def create_superadmin(session: Session) -> TokenResponse:
+    logger.debug("Checking for existing superadmin")
+    try:
+        row = (
+            session.execute(
+                text(
+                    f"SELECT {user_constants.COL_ID}, {user_constants.COL_TOKEN} "
+                    f"FROM {user_constants.TABLE_USERS} "
+                    f"WHERE {user_constants.COL_ROLE} = :role"
+                ),
+                {"role": SUPERADMIN},
+            )
+            .mappings()
+            .first()
+        )
+        if row and row[user_constants.COL_TOKEN]:
+            try:
+                jwt.decode(
+                    row[user_constants.COL_TOKEN],
+                    settings.jwt_secret_key,
+                    algorithms=[settings.algorithm],
+                    options={"verify_exp": False},
+                )
+                logger.debug("Reusing existing valid superadmin token")
+                return TokenResponse(access_token=row[user_constants.COL_TOKEN])
+            except JWTError:
+                logger.debug("Existing token invalid, generating new one")
+
+        if row:
+            super_id = row[user_constants.COL_ID]
+        else:
+            logger.info("Bootstrapping superadmin")
+            salt_hex, pwd_hash = hash_password(settings.superadmin_password)
+            now = datetime.now()
+
+            stmt = text(load_sql("users/create_user.sql"))
+            session.execute(
+                stmt,
+                {
+                    "first_name": "Super",
+                    "last_name": "Admin",
+                    "email": settings.superadmin_email,
+                    "salt": salt_hex,
+                    "password": pwd_hash,
+                    "created_at": now,
+                    "created_by": None,
+                    "is_active": True,
+                    "role": SUPERADMIN,
+                },
+            )
+            session.commit()
+
+            new_row = (
+                session.execute(
+                    text(
+                        f"SELECT {user_constants.COL_ID} "
+                        f"FROM {user_constants.TABLE_USERS} "
+                        f"WHERE {user_constants.COL_EMAIL} = :email"
+                    ),
+                    {"email": settings.superadmin_email},
+                )
+                .mappings()
+                .first()
+            )
+            if not new_row:
+                raise AppError(500, "Superadmin created but not found")
+            super_id = new_row[user_constants.COL_ID]
+
+        token = create_access_token(
+            {"sub": settings.superadmin_email, "role": SUPERADMIN}, expires_delta=None
+        )
+
+        stmt2 = text(load_sql("users/update_user_token.sql"))
+        session.execute(stmt2, {"token": token, "id": super_id})
+        session.commit()
+
+        logger.info("Superadmin token generated & stored")
+        return TokenResponse(access_token=token)
+
+    except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Error in create_superadmin")
+        # handle_sql_error(e, entity="Superadmin")
+        session.rollback()
+        logger.exception("Error in create_superadmin")
+        raise
+    except JWTError as e:
+        session.rollback()
+        logger.error(f"JWT generation failed: {e}")
+        raise AppError(500, "Token generation failed")

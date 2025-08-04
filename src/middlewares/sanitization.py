@@ -5,6 +5,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from src.utils.response_builder import make_response
 
 logger = logging.getLogger("malicious-filter")
 logging.basicConfig(level=logging.INFO)
@@ -68,11 +69,19 @@ class BlockMaliciousPayloadMiddleware:
 
         if contains_malicious(data):
             logger.warning("Blocked malicious request to %s", str(request.url))
+            """
             response = JSONResponse(
                 status_code=400,
                 content={
                     "detail": "Request blocked due to suspected malicious content."
                 },
+            )
+            """
+            response = JSONResponse(
+                status_code=400,
+                content=make_response(
+                    None, 400, "Request blocked due to suspected malicious content."
+                ),
             )
             await response(scope, receive, send)
             return
