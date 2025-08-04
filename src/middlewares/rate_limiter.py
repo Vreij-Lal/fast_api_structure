@@ -5,6 +5,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from src.utils.response_builder import make_response
+
 
 class RateLimiterMiddleware:
     def __init__(self, app: ASGIApp, max_requests: int = 5, period: int = 60):
@@ -27,9 +29,16 @@ class RateLimiterMiddleware:
             access_times.popleft()
 
         if len(access_times) >= self.max_requests:
+            """
             response = JSONResponse(
                 status_code=429,
                 content={"detail": "Rate limit exceeded. Try again in a moment."},
+            )"""
+            response = JSONResponse(
+                status_code=429,
+                content=make_response(
+                    None, 429, "Rate limit exceeded. Try again in a moment."
+                ),
             )
             await response(scope, receive, send)
             return

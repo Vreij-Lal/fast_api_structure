@@ -1,8 +1,9 @@
 import time
 import os
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+
+# from fastapi.exceptions import RequestValidationError
+# from fastapi.responses import JSONResponse
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -10,7 +11,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine.url import make_url
 
-from starlette.status import HTTP_422_UNPROCESSABLE_ENTITY
+# from starlette.status import HTTP_422_UNPROCESSABLE_ENTITY
 
 from src.database.core import engine
 from src.logger import logger
@@ -20,10 +21,16 @@ from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
 
 from src.sumsub_applicants.router import router as sumsub_applicants_router
 from src.users.router import router as users_router
+from src.sumsub_questionnaire.router import router as sumsub_questionnaire_router
 
 from src.app.config import settings
+from src.app.error_handlers import register_exception_handlers
 
-from src.sql.migrations.migrations import sumsub_applicants_table, users_table
+from src.sql.migrations.migrations import (
+    sumsub_applicants_table,
+    users_table,
+    questionnaire_table,
+)
 
 from src.utils.response_builder import make_response
 
@@ -36,24 +43,9 @@ app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
 
 app.include_router(sumsub_applicants_router)
 app.include_router(users_router)
+app.include_router(sumsub_questionnaire_router)
 
-
-@app.exception_handler(RequestValidationError)
-async def request_validation_exception_handler(
-    request: Request, exc: RequestValidationError
-):
-    errors = exc.errors()
-    logger.warning(f"Validation Error on {request.url}: {errors}")
-    first_msg = (
-        errors[0].get("msg", "Validation error.") if errors else "Validation error."
-    )
-
-    return JSONResponse(
-        status_code=HTTP_422_UNPROCESSABLE_ENTITY,
-        content=make_response(
-            data=None, status=HTTP_422_UNPROCESSABLE_ENTITY, message=first_msg
-        ),
-    )
+register_exception_handlers(app)
 
 
 @app.get("/")
@@ -69,7 +61,6 @@ def root():
 
 
 schema_name = settings.schema_name
-###
 
 
 @app.on_event("startup")
@@ -97,6 +88,7 @@ async def initialize_database():
             with engine.begin() as conn:
                 conn.execute(text(sumsub_applicants_table))
                 conn.execute(text(users_table))
+                conn.execute(text(questionnaire_table))
             logger.info("Database tables initialized successfully")
 
             from src.database.core import SessionLocal
@@ -119,3 +111,31 @@ async def initialize_database():
 
     logger.error("Failed to initialize database after multiple retries")
     raise RuntimeError("Database initialization failed")
+
+
+from pathlib import Path
+from sqlalchemy.orm import Session
+from src.database.core import SessionLocal
+from src.sumsub_questionnaire.bulk_import import process_csv_applicants
+
+
+@app.on_event("startup")
+async def run_sumsub_csv_import() -> None:
+    csv_path = Path(__file__).resolve().parent.parent / "applicants-stats.csv"
+    if not csv_path.exists():
+        logger.warning("CSV file %s not found – skipping import", csv_path)
+        return
+
+    logger.info("Starting Sumsub CSV import from %s", csv_path)
+    with SessionLocal() as session:
+        try:
+            process_csv_applicants(csv_file=csv_path, session=session)
+            logger.info("Sumsub CSV import finished ✔")
+        except Exception as exc:
+            logger.exception("Sumsub CSV import failed: %s", exc)
+
+
+@app.on_event("shutdown")
+async def shutdown_db_engine():
+    logger.info("Disposing database engine...")
+    engine.dispose()
