@@ -2,7 +2,7 @@ from src.app.config import settings
 from datetime import datetime
 import time, hmac, hashlib, httpx
 
-from typing import Any, Dict, Union, Sequence
+from typing import Any, Dict, Union, Sequence, List, Optional
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 from src.database.core import load_sql
 from src.sumsub_applicants.models import ApplicantCreated, ApplicantReviewed
 from src.logger import logger
-from src.utils.db_error_parser import handle_sql_error
 from src.utils.exceptions import AppError
 from src.app.context import get_current_user_id
+from src.sumsub_questionnaire.service import fetch_and_save_sumsub_questionnaire
 
 from src.app.constants import (
     SUMSUB_BASE_URL,
@@ -41,10 +41,6 @@ from src.sql.constants.sumsub_applicants_constants import (
     COL_UPDATED_BY,
     COL_IS_ACTIVE,
     COL_REJECT_LABEL,
-    COL_PHONE_VERIFICATION_STATUS,
-    COL_QUESTIONNAIRE_STATUS,
-    COL_IDENTITY_VERIFICATION_STATUS,
-    COL_PROOF_OF_RESIDENCE_STATUS,
 )
 
 
@@ -76,9 +72,12 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
         session.commit()
         logger.info(f"Applicant created successfully: {data.applicantId}")
     except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Database error during applicant creation")
+        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("Database error during applicant creation")
-        handle_sql_error(e, entity="Applicant")
+        raise
 
 
 def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
@@ -136,7 +135,20 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             logger.info(f"Applicant reviewed successfully: {data.applicantId}")
 
         try:
-            check_sumsub_applicant_steps(session, data.applicantId)
+            # step_statuses = check_sumsub_applicant_steps(session, data.applicantId)
+
+            # if all(status == "GREEN" for status in step_statuses.values()):
+            # fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+
+            step_statuses = check_sumsub_applicant_steps(session, data.applicantId)
+            questionnaire_status = step_statuses.get("questionnaire")
+
+            if (
+                str(questionnaire_status).upper() == "GREEN"
+            ) and result_str.upper() == "GREEN":
+                fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                # crm post request
+
             logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
         except AppError as e:
             logger.error(f"Failed to sync SumSub steps after review: {e}")
@@ -144,9 +156,12 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             logger.exception("Unexpected error during SumSub steps sync")
 
     except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Database error during applicant review")
+        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("Database error during applicant review")
-        handle_sql_error(e, entity="Applicant")
+        raise
 
 
 def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
@@ -181,7 +196,9 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         }
 
         for step in STEP_COLUMN_MAP.keys():
-            ans = data.get(step, {}).get("reviewResult", {}).get("reviewAnswer")
+
+            step_data = dict(data.get(step) or {})
+            ans = step_data.get("reviewResult", {}).get("reviewAnswer")
 
             if ans in ("GREEN", "RED"):
                 step_values[step] = ans
@@ -193,7 +210,7 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
         params = {
             COL_APPLICANT_ID: applicant_id,
-            COL_UPDATED_AT: datetime.utcnow(),
+            COL_UPDATED_AT: datetime.now(),
             COL_UPDATED_BY: get_current_user_id(),
         }
         for step, col in STEP_COLUMN_MAP.items():
@@ -208,24 +225,12 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         logger.exception("HTTP error calling Sumsub")
         raise AppError("Unable to reach Sumsub API", 502)
     except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("DB error saving Sumsub statuses")
+        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("DB error saving Sumsub statuses")
-        handle_sql_error(e, entity="Applicant")
-
-
-"""
-def is_review_answer_green(review_result: Union[str, Dict[str, Any]]) -> bool:
-
-    if isinstance(review_result, str):
-        try:
-            review_result = json.loads(review_result)
-        except json.JSONDecodeError:
-            return False
-    if not isinstance(review_result, dict):
-        return False
-
-    return review_result.get("reviewAnswer") == "GREEN"
-"""
+        raise
 
 
 def is_review_answer_green(review_result):
@@ -241,3 +246,132 @@ def concat_reject_labels(labels: Sequence[str]) -> str:
     if not labels:
         return ""
     return ",".join(labels)
+
+
+# BULK
+def create_sumsub_applicant_bulk(
+    session: Session, data: ApplicantCreated, rev_res: str, reject_labels: str
+) -> str:
+    user_id = 1
+    logger.debug(f"Creating applicant with data: {data}")
+    try:
+        stmt = text(
+            load_sql("sumsub_applicants/create_sumsub_applicant_with_reject_labels.sql")
+        )
+        session.execute(
+            stmt,
+            {
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EXTERNAL_USER_ID: data.externalUserId,
+                COL_CLIENT_ID: data.clientId,
+                COL_SANDBOX_MODE: data.sandboxMode,
+                COL_INSPECTION_ID: data.inspectionId,
+                COL_CORRELATION_ID: data.correlationId,
+                COL_LEVEL_NAME: data.levelName,
+                COL_EVENT_TYPE: data.type,
+                COL_CREATED_AT: data.created_at,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: rev_res,
+                COL_CREATED_BY: user_id,
+                COL_UPDATED_AT: data.created_at,
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
+                COL_REJECT_LABEL: reject_labels,
+            },
+        )
+        session.commit()
+        logger.info(f"Applicant created successfully: {data.applicantId}")
+        return data.applicantId
+    except SQLAlchemyError as e:
+        # session.rollback()
+        # logger.exception("Database error during applicant creation")
+        # handle_sql_error(e, entity="Applicant")
+        session.rollback()
+        logger.exception("Database error during applicant creation")
+        raise
+
+
+def check_sumsub_applicant_steps_bulk(
+    session: Session, applicant_id: str
+) -> Dict[str, Any]:
+    logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
+    try:
+        token = settings.sumsub_app_token
+        secret = settings.sumsub_secret
+
+        path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
+        url = f"{SUMSUB_BASE_URL}{path}"
+        ts = str(int(time.time()))
+        sig = hmac.new(
+            secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+        ).hexdigest()
+
+        headers = {
+            X_APP_TOKEN_HDR: token,
+            X_APP_ACCESS_TS_HDR: ts,
+            X_APP_ACCESS_SIG_HDR: sig,
+        }
+
+        resp = httpx.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+        if resp.status_code != 200:
+            logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
+            raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
+
+        try:
+            data = resp.json()
+        except Exception as e:
+            logger.exception(
+                "Invalid JSON from Sumsub for applicant %s: %s", applicant_id, e
+            )
+            return {step.lower(): "PENDING" for step in STEP_COLUMN_MAP.keys()}
+
+        if not isinstance(data, dict):
+            logger.warning(
+                "Unexpected response structure from Sumsub for applicant %s: %s",
+                applicant_id,
+                data,
+            )
+            return {step.lower(): "PENDING" for step in STEP_COLUMN_MAP.keys()}
+
+        step_values: Dict[str, Union[str, None]] = {
+            step: None for step in STEP_COLUMN_MAP.keys()
+        }
+
+        for step in STEP_COLUMN_MAP.keys():
+            step_data = data.get(step)
+            if not isinstance(step_data, dict):
+                step_data = {}
+
+            review_result = step_data.get("reviewResult")
+            if not isinstance(review_result, dict):
+                review_result = {}
+            ans = review_result.get("reviewAnswer")
+            if ans in ("GREEN", "RED"):
+                step_values[step] = ans
+            elif ans is None:
+                step_values[step] = "PENDING"
+            else:
+                step_values[step] = str(ans)
+
+        logger.debug(f"Step statuses for applicant {applicant_id}: {step_values}")
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
+        params = {
+            COL_APPLICANT_ID: applicant_id,
+            COL_UPDATED_AT: datetime.now(),
+            COL_UPDATED_BY: 1,
+        }
+        for step, col in STEP_COLUMN_MAP.items():
+            params[col] = step_values[step]
+
+        session.execute(stmt, params)
+        session.commit()
+
+        return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
+
+    except httpx.RequestError:
+        logger.exception("HTTP error calling Sumsub")
+        raise AppError("Unable to reach Sumsub API", 502)
+    except SQLAlchemyError:
+        session.rollback()
+        logger.exception("DB error saving Sumsub statuses")
+        raise
