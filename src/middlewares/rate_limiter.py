@@ -29,11 +29,6 @@ class RateLimiterMiddleware:
             access_times.popleft()
 
         if len(access_times) >= self.max_requests:
-            """
-            response = JSONResponse(
-                status_code=429,
-                content={"detail": "Rate limit exceeded. Try again in a moment."},
-            )"""
             response = JSONResponse(
                 status_code=429,
                 content=make_response(

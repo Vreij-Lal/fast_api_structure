@@ -14,7 +14,7 @@ from src.sumsub_questionnaire.models import QuestionnaireCreate
 from src.app.mappings import map_sumsub_to_questionnaire
 from pydantic import ValidationError
 import logging
-
+from src.logger import logger
 
 from src.app.constants import (
     SUMSUB_BASE_URL,
@@ -117,8 +117,7 @@ def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: Session):
     try:
         model = QuestionnaireCreate(**mapped)
     except ValidationError as ve:
-        # Log validation error and show field issues
-        raise ve  # Bubble up to router for 422 response
+        raise ve
     create_questionnaire(session, model)
     return mapped
 
@@ -183,44 +182,23 @@ def create_questionnaire_bulk(session, data):
         raise AppError(500, f"DB error: {str(e)}")
 
 
-"""def fetch_and_save_sumsub_questionnaire_bulk(applicant_id: str, session: Session):
-    sumsub_data = fetch_sumsub_applicant(applicant_id)
-    if not sumsub_data:
-        raise AppError("SumSub returned empty data", 400)
-    mapped = map_sumsub_to_questionnaire(sumsub_data)
+def fetch_and_save_sumsub_questionnaire_bulk(
+    applicant_id: str, session: Session
+) -> dict:
     try:
-        model = QuestionnaireCreate(**mapped)
-    except ValidationError as ve:
-        # Log validation error and show field issues
-        raise ve  # Bubble up to router for 422 response
-    create_questionnaire_bulk(session, model)
-    return mapped"""
-
-
-def fetch_and_save_sumsub_questionnaire_bulk(applicant_id: str, session: Session):
-    try:
-        # 1. Fetch from SumSub
         sumsub_data = fetch_sumsub_applicant(applicant_id)
         if not sumsub_data:
             raise AppError("Empty SumSub data", 400)
 
-        # 2. Map and validate
         mapped = map_sumsub_to_questionnaire(sumsub_data)
-        model = QuestionnaireCreate(**mapped)  # Validates here
+        model = QuestionnaireCreate(**mapped)
 
-        # 3. Save with transaction control
-        with session.begin_nested():  # Nested transaction
-            create_questionnaire_bulk(session, model)
-
-        logging.info("DONE")
+        create_questionnaire_bulk(session, model)
         return mapped
 
     except ValidationError as ve:
-        logging.error(f"Validation failed for {applicant_id}: {ve.errors()}")
-        session.rollback()
-        raise  # Re-raise for upstream handling
-
+        logger.error(f"Validation failed for {applicant_id}: {ve.errors()}")
+        raise
     except Exception as e:
-        logging.error(f"❌ Failed to save questionnaire for {applicant_id}: {str(e)}")
-        session.rollback()
-        raise AppError(500, f"Questionnaire save failed: {str(e)}")
+        logger.error(f"Failed to save questionnaire for {applicant_id}: {str(e)}")
+        raise

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     jwt_secret_key: str
     algorithm: str
     password_pepper: str
+    fx_back_office_token: str
 
 
 settings = Settings()

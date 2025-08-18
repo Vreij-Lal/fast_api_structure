@@ -13,6 +13,11 @@ from src.logger import logger
 from src.utils.exceptions import AppError
 from src.app.context import get_current_user_id
 from src.sumsub_questionnaire.service import fetch_and_save_sumsub_questionnaire
+from src.crm.service import (
+    sync_sumsub_user_reject_labels_by_applicant_id,
+    sync_sumsub_user_step_statuses_by_applicant_id,
+    sync_user_sumsub_questionnaire_by_applicant_id,
+)
 
 from src.app.constants import (
     SUMSUB_BASE_URL,
@@ -21,6 +26,7 @@ from src.app.constants import (
     X_APP_ACCESS_TS_HDR,
     X_APP_ACCESS_SIG_HDR,
     SUMSUB_TIMEOUT,
+    NOT_APPLICABLE,
 )
 
 from src.app.mappings import STEP_COLUMN_MAP
@@ -67,14 +73,49 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
                 COL_UPDATED_AT: data.created_at,
                 COL_UPDATED_BY: user_id,
                 COL_IS_ACTIVE: True,
+                COL_REJECT_LABEL: NOT_APPLICABLE,
             },
         )
         session.commit()
         logger.info(f"Applicant created successfully: {data.applicantId}")
+
+        try:
+            _ = check_sumsub_applicant_steps(session, data.applicantId)
+        except Exception:
+            logger.exception(
+                "Failed to fetch initial Sumsub steps for applicant_id=%s",
+                data.applicantId,
+            )
+
+        try:
+            sync_sumsub_user_step_statuses_by_applicant_id(session, data.applicantId)
+        except AppError as e:
+            logger.error(
+                "CRM steps sync (create) failed for applicant_id=%s: %s",
+                data.applicantId,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error during CRM steps sync (create) for applicant_id=%s",
+                data.applicantId,
+            )
+
+        try:
+            sync_user_sumsub_questionnaire_by_applicant_id(session, data.applicantId)
+        except AppError as e:
+            logger.error(
+                "CRM questionnaire sync (create) skipped/failed for applicant_id=%s: %s",
+                data.applicantId,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error during CRM questionnaire sync (create) for applicant_id=%s",
+                data.applicantId,
+            )
+
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Database error during applicant creation")
-        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("Database error during applicant creation")
         raise
@@ -99,7 +140,7 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
                 COL_UPDATED_AT: datetime.now(),
                 COL_UPDATED_BY: user_id,
                 COL_IS_ACTIVE: True,
-                COL_REJECT_LABEL: None,
+                COL_REJECT_LABEL: NOT_APPLICABLE,
             }
 
             for _, col_name in STEP_COLUMN_MAP.items():
@@ -135,30 +176,62 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             logger.info(f"Applicant reviewed successfully: {data.applicantId}")
 
         try:
-            # step_statuses = check_sumsub_applicant_steps(session, data.applicantId)
+            sync_sumsub_user_reject_labels_by_applicant_id(session, data.applicantId)
+        except AppError as e:
+            logger.error(f"Failed to sync SumSub reject labels: {e}")
+        except Exception:
+            logger.exception("Unexpected error during SumSub sync")
 
-            # if all(status == "GREEN" for status in step_statuses.values()):
-            # fetch_and_save_sumsub_questionnaire(data.applicantId, session)
-
+        try:
             step_statuses = check_sumsub_applicant_steps(session, data.applicantId)
+            # Sync five step statuses on review
+            try:
+                sync_sumsub_user_step_statuses_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM steps sync (review) failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM steps sync (review) for applicant_id=%s",
+                    data.applicantId,
+                )
+
             questionnaire_status = step_statuses.get("questionnaire")
 
             if (
                 str(questionnaire_status).upper() == "GREEN"
             ) and result_str.upper() == "GREEN":
                 fetch_and_save_sumsub_questionnaire(data.applicantId, session)
-                # crm post request
 
             logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+
+            try:
+                sync_user_sumsub_questionnaire_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                    data.applicantId,
+                )
+
         except AppError as e:
             logger.error(f"Failed to sync SumSub steps after review: {e}")
         except Exception:
             logger.exception("Unexpected error during SumSub steps sync")
 
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Database error during applicant review")
-        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("Database error during applicant review")
         raise
@@ -225,9 +298,6 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         logger.exception("HTTP error calling Sumsub")
         raise AppError("Unable to reach Sumsub API", 502)
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("DB error saving Sumsub statuses")
-        # handle_sql_error(e, entity="Applicant")
         session.rollback()
         logger.exception("DB error saving Sumsub statuses")
         raise
@@ -244,14 +314,19 @@ def is_review_answer_green(review_result):
 
 def concat_reject_labels(labels: Sequence[str]) -> str:
     if not labels:
-        return ""
+        return NOT_APPLICABLE
     return ",".join(labels)
 
 
-# BULK
 def create_sumsub_applicant_bulk(
-    session: Session, data: ApplicantCreated, rev_res: str, reject_labels: str
+    session: Session,
+    data: ApplicantCreated,
+    rev_res: str,
+    reject_labels: str,
+    *,
+    commit: bool = True,
 ) -> str:
+
     user_id = 1
     logger.debug(f"Creating applicant with data: {data}")
     try:
@@ -279,21 +354,25 @@ def create_sumsub_applicant_bulk(
                 COL_REJECT_LABEL: reject_labels,
             },
         )
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
         logger.info(f"Applicant created successfully: {data.applicantId}")
         return data.applicantId
-    except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Database error during applicant creation")
-        # handle_sql_error(e, entity="Applicant")
+    except SQLAlchemyError:
         session.rollback()
         logger.exception("Database error during applicant creation")
         raise
 
 
 def check_sumsub_applicant_steps_bulk(
-    session: Session, applicant_id: str
+    session: Session,
+    applicant_id: str,
+    *,
+    commit: bool = True,
 ) -> Dict[str, Any]:
+
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
         token = settings.sumsub_app_token
@@ -333,10 +412,7 @@ def check_sumsub_applicant_steps_bulk(
             )
             return {step.lower(): "PENDING" for step in STEP_COLUMN_MAP.keys()}
 
-        step_values: Dict[str, Union[str, None]] = {
-            step: None for step in STEP_COLUMN_MAP.keys()
-        }
-
+        step_values: Dict[str, Any] = {step: None for step in STEP_COLUMN_MAP.keys()}
         for step in STEP_COLUMN_MAP.keys():
             step_data = data.get(step)
             if not isinstance(step_data, dict):
@@ -354,6 +430,7 @@ def check_sumsub_applicant_steps_bulk(
                 step_values[step] = str(ans)
 
         logger.debug(f"Step statuses for applicant {applicant_id}: {step_values}")
+
         stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_steps.sql"))
         params = {
             COL_APPLICANT_ID: applicant_id,
@@ -364,7 +441,10 @@ def check_sumsub_applicant_steps_bulk(
             params[col] = step_values[step]
 
         session.execute(stmt, params)
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
 
         return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
 

@@ -13,7 +13,8 @@ INSERT INTO sumsub_applicants (
   created_by,
   updated_at,
   updated_by,
-  is_active
+  is_active,
+  reject_labels
 ) VALUES (
   :applicant_id,
   :external_user_id,
@@ -29,7 +30,8 @@ INSERT INTO sumsub_applicants (
   :created_by,
   :updated_at,
   :updated_by,
-  :is_active
+  :is_active,
+  :reject_labels
 )
 ON DUPLICATE KEY UPDATE
   external_user_id = VALUES(external_user_id),
@@ -46,3 +48,4 @@ ON DUPLICATE KEY UPDATE
   updated_by       = VALUES(updated_by),
   is_active        = VALUES(is_active),
   created_by       = VALUES(created_by)
+  reject_labels    = VALUES(reject_labels)
