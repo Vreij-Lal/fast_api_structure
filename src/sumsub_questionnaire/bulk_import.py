@@ -1,4 +1,4 @@
-from __future__ import annotations
+"""from __future__ import annotations
 import csv
 from pathlib import Path
 from datetime import datetime
@@ -96,3 +96,4 @@ def extract_after_colon(s):
     if ":" in s:
         return s.split(":", 1)[1]
     return s
+"""

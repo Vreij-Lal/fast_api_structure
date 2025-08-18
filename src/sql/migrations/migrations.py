@@ -95,3 +95,18 @@ CREATE TABLE IF NOT EXISTS `{questionnaire.TABLE_QUESTIONNAIRE}` (
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
+
+alter_questionnaire_table_add_crm_sync = f"""
+ALTER TABLE {questionnaire.TABLE_QUESTIONNAIRE}
+ADD COLUMN {questionnaire.COL_CRM_SYNC}
+  TINYINT(1) NOT NULL DEFAULT 0;
+"""
+
+
+'''
+alter_sumsub_applicants_table_add_crm_sync = f"""
+ALTER TABLE {applicant.TABLE_SUMSUB_APPLICANTS}
+ADD COLUMN {applicant.COL_CRM_SYNC}
+  TINYINT(1) NOT NULL DEFAULT 0;
+"""
+'''
