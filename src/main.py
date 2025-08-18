@@ -3,12 +3,12 @@ import os
 from fastapi import FastAPI, Request
 
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError, IntegrityError
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine.url import make_url
 
-from src.database.core import engine
+
 from src.logger import logger
 
 from src.middlewares.rate_limiter import RateLimiterMiddleware
@@ -73,7 +73,10 @@ async def initialize_database():
     db_name = url_obj.database
 
     admin_url = url_obj.set(database=schema_name)
-    admin_engine = create_engine(admin_url, echo=False, future=True)
+
+    # admin_engine = create_engine(admin_url, echo=False, future=True)
+
+    admin_engine = create_engine(url_obj.set(database=None), echo=False, future=True)
 
     with admin_engine.begin() as conn:
         conn.execute(
@@ -83,6 +86,7 @@ async def initialize_database():
             )
         )
     admin_engine.dispose()
+    from src.database.core import engine
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -123,9 +127,19 @@ async def initialize_database():
             finally:
                 db.close()
             return
-        except (OperationalError, SQLAlchemyError) as e:
-            logger.warning(f"Attempt {attempt}/{max_retries} - DB not ready: {e}")
+        except OperationalError as e:
+            logger.warning(
+                f"Attempt {attempt}/{max_retries} - DB not ready (operational): {e}"
+            )
             time.sleep(delay)
+
+        except IntegrityError as e:
+            logger.error(f"Seeding or migration integrity error (won't retry): {e}")
+            raise
+
+        except SQLAlchemyError as e:
+            logger.error(f"SQL error (won't retry): {e}")
+            raise
 
         except Exception as e:
             logger.error(f"Unexpected error: {e}")
