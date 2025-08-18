@@ -10,3 +10,13 @@ CLIENT = "client"
 SUPERADMIN = "superadmin"
 ADMIN = "admin"
 SUMSUB = "sumsub"
+
+FX_BACK_OFFICE_REST_API_BASE_URL = "https://portal.damanmarkets.com"
+FX_BACK_OFFICE_SUBMIT_APPLICATION_ENDPOINT = "/rest/applications/new"
+FX_BACK_OFFICE_API_VERSION = "1.0.0"
+FX_BACK_OFFICE_UPDATE_USER_ENDPOINT = "/rest/users/update"
+
+SUPERADMIN_ID = 1
+SUMSUB_ID = 2
+
+NOT_APPLICABLE = "N/A"

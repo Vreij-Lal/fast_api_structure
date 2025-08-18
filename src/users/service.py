@@ -127,9 +127,6 @@ def create_user(
         )
 
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Error creating user")
-        # handle_sql_error(e, entity="User")
         session.rollback()
         logger.exception("Database error during applicant creation")
         raise
@@ -198,7 +195,7 @@ def create_sumsub_user(session: Session) -> str:
                 logger.warning("Existing token invalid, generating new one")
 
         if not row:
-            logger.info("Creating new SUMSUB service user")
+            """logger.info("Creating new SUMSUB service user")
             salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
             now = datetime.now()
 
@@ -216,8 +213,43 @@ def create_sumsub_user(session: Session) -> str:
                     "role": SUMSUB,
                 },
             )
-            session.commit()
+            session.commit()"""
+            logger.info("Creating new SUMSUB service user")
+            salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
+            now = datetime.now()
 
+            id2_row = (
+                session.execute(
+                    text(load_sql("users/get_user_by_id.sql")),
+                    {"id": 2},
+                )
+                .mappings()
+                .first()
+            )
+
+        if id2_row:
+            logger.info(
+                "users.id=2 already exists (role=%s) — skipping sumsub bootstrap",
+                id2_row.get(user_constants.COL_ROLE),
+            )
+        else:
+            session.execute(
+                text(load_sql("users/insert_user_with_id.sql")),
+                {
+                    "id": 2,
+                    "first_name": SUMSUB,
+                    "last_name": "Service",
+                    "email": settings.sumsub_user_email,
+                    "salt": salt_hex,
+                    "password": pwd_hash,
+                    "created_at": now,
+                    "created_by": 1,  # seeded by app/system
+                    "updated_at": now,
+                    "updated_by": 1,
+                    "role": SUMSUB,
+                },
+            )
+            session.commit()
             row = (
                 session.execute(
                     text(
@@ -246,9 +278,6 @@ def create_sumsub_user(session: Session) -> str:
         return token
 
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Database error in create_sumsub_user")
-        # handle_sql_error(e, entity="SUMSUB USER")
         session.rollback()
         logger.exception("Database error in create_sumsub_user")
         raise
@@ -265,9 +294,6 @@ def get_user_by_token(session: Session, token: str) -> Optional[RowMapping]:
         result = session.execute(stmt, {"token": token})
         return result.mappings().first()
     except SQLAlchemyError as e:
-        # session.rollback()
-        # handle_sql_error(e, entity="USER")
-        # return None
         session.rollback()
         raise
 
@@ -275,6 +301,34 @@ def get_user_by_token(session: Session, token: str) -> Optional[RowMapping]:
 def create_superadmin(session: Session) -> TokenResponse:
     logger.debug("Checking for existing superadmin")
     try:
+        id1_row = (
+            session.execute(
+                text(load_sql("users/get_user_by_id.sql")),
+                {"id": 1},
+            )
+            .mappings()
+            .first()
+        )
+
+        if id1_row:
+            logger.info(
+                "users.id=1 already exists (role=%s) — skipping superadmin bootstrap",
+                id1_row.get(user_constants.COL_ROLE),
+            )
+            tok = id1_row.get(user_constants.COL_TOKEN)
+            if id1_row.get(user_constants.COL_ROLE) == SUPERADMIN and tok:
+                try:
+                    jwt.decode(
+                        tok,
+                        settings.jwt_secret_key,
+                        algorithms=[settings.algorithm],
+                        options={"verify_exp": False},
+                    )
+                    return TokenResponse(access_token=tok)
+                except JWTError:
+                    pass
+            return TokenResponse(access_token="")
+
         row = (
             session.execute(
                 text(
@@ -307,23 +361,41 @@ def create_superadmin(session: Session) -> TokenResponse:
             salt_hex, pwd_hash = hash_password(settings.superadmin_password)
             now = datetime.now()
 
-            stmt = text(load_sql("users/create_user.sql"))
+            # stmt = text(load_sql("users/create_user.sql"))
+            # session.execute(
+            #    stmt,
+            #    {
+            #        "first_name": "Super",
+            #        "last_name": "Admin",
+            #        "email": settings.superadmin_email,
+            #        "salt": salt_hex,
+            #        "password": pwd_hash,
+            #        "created_at": now,
+            #        "created_by": None,
+            #        "is_active": True,
+            #        "role": SUPERADMIN,
+            #    },
+            # )
+            # session.commit()
+
+            stmt = text(load_sql("users/insert_user_with_id.sql"))
             session.execute(
                 stmt,
                 {
+                    "id": 1,
                     "first_name": "Super",
                     "last_name": "Admin",
                     "email": settings.superadmin_email,
                     "salt": salt_hex,
                     "password": pwd_hash,
                     "created_at": now,
-                    "created_by": None,
-                    "is_active": True,
+                    "created_by": 1,
+                    "updated_at": now,
+                    "updated_by": 1,
                     "role": SUPERADMIN,
                 },
             )
             session.commit()
-
             new_row = (
                 session.execute(
                     text(
@@ -352,9 +424,6 @@ def create_superadmin(session: Session) -> TokenResponse:
         return TokenResponse(access_token=token)
 
     except SQLAlchemyError as e:
-        # session.rollback()
-        # logger.exception("Error in create_superadmin")
-        # handle_sql_error(e, entity="Superadmin")
         session.rollback()
         logger.exception("Error in create_superadmin")
         raise

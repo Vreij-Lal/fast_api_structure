@@ -8,7 +8,7 @@ from src.utils.response_models import GenericResponse
 from src.decorators.superadmin_decorator import require_superadmin
 from src.app.dependencies import get_db
 from src.users.models import UserCreate, UserLogin, TokenResponse
-from src.users.service import create_user, authenticate_user, get_user_by_token
+from src.users.service import create_user, authenticate_user
 from src.decorators.superadmin_decorator import require_superadmin
 from src.utils.response_builder import make_response
 

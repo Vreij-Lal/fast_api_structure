@@ -1,0 +1,73 @@
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+from src.crm.service import (
+    sync_user_sumsub_questionnaire,
+    sync_sumsub_user_reject_labels,
+    sync_sumsub_user_step_statuses,
+)
+from src.utils.response_builder import make_response
+from src.decorators.superadmin_decorator import require_superadmin
+from src.crm.models import CrmUserSync
+from fastapi import APIRouter, Depends
+from src.utils.response_models import GenericResponse
+from src.users.models import TokenResponse
+from src.app.dependencies import get_db
+from src.decorators.superadmin_decorator import require_superadmin
+
+router = APIRouter(prefix="/crm", tags=["crm"])
+
+
+@router.post(
+    "/syncuserquestionnaire",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_user_questionnaire(userId: CrmUserSync, db: Session = Depends(get_db)):
+    result = sync_user_sumsub_questionnaire(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response({}, 200, "User is already synced to CRM."),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "User synced to CRM successfully."),
+    )
+
+
+@router.post(
+    "/syncuserrejectlabels",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_sumsub__user_reject_labels(
+    userId: CrmUserSync, db: Session = Depends(get_db)
+):
+    result = sync_sumsub_user_reject_labels(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response({}, 200, "User is already synced to CRM."),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "User synced to CRM successfully."),
+    )
+
+
+@router.post(
+    "/syncusersteps",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_user_steps(userId: CrmUserSync, db: Session = Depends(get_db)):
+    result = sync_sumsub_user_step_statuses(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response({}, 200, "User is already synced to CRM."),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "User synced to CRM successfully."),
+    )

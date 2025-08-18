@@ -86,10 +86,6 @@ from src.sql.constants.sumsub_questionnaire_constants import (
 
 
 def sumsub_value_to_label(field: str, value: Any) -> Any:
-    """
-    Convert internal questionnaire value to human label for certain fields.
-    Based on the logic in the provided JSON.
-    """
     if field == "individualpepstatus":
         return {"1": "Yes", "2": "No"}.get(str(value), value)
     if field == "individualemploymentstatus":
@@ -186,9 +182,6 @@ def to_bool(val: Any) -> bool:
 
 
 def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
-    """
-    Map Sumsub applicant API response (with answers) to DB questionnaire fields.
-    """
     qdata = data.get("questionnaires", [{}])[0]
     sections = qdata.get("sections", {})
 

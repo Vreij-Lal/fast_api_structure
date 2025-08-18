@@ -69,14 +69,6 @@ class BlockMaliciousPayloadMiddleware:
 
         if contains_malicious(data):
             logger.warning("Blocked malicious request to %s", str(request.url))
-            """
-            response = JSONResponse(
-                status_code=400,
-                content={
-                    "detail": "Request blocked due to suspected malicious content."
-                },
-            )
-            """
             response = JSONResponse(
                 status_code=400,
                 content=make_response(

@@ -2,16 +2,11 @@ import time
 import os
 from fastapi import FastAPI, Request
 
-# from fastapi.exceptions import RequestValidationError
-# from fastapi.responses import JSONResponse
-
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine.url import make_url
-
-# from starlette.status import HTTP_422_UNPROCESSABLE_ENTITY
 
 from src.database.core import engine
 from src.logger import logger
@@ -22,6 +17,8 @@ from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
 from src.sumsub_applicants.router import router as sumsub_applicants_router
 from src.users.router import router as users_router
 from src.sumsub_questionnaire.router import router as sumsub_questionnaire_router
+from src.crm.router import router as crm_router
+from src.sumsub_csv_import.router import router as csv_import_router
 
 from src.app.config import settings
 from src.app.error_handlers import register_exception_handlers
@@ -30,6 +27,8 @@ from src.sql.migrations.migrations import (
     sumsub_applicants_table,
     users_table,
     questionnaire_table,
+    alter_questionnaire_table_add_crm_sync,
+    # alter_sumsub_applicants_table_add_crm_sync,
 )
 
 from src.utils.response_builder import make_response
@@ -44,6 +43,8 @@ app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
 app.include_router(sumsub_applicants_router)
 app.include_router(users_router)
 app.include_router(sumsub_questionnaire_router)
+app.include_router(crm_router)
+app.include_router(csv_import_router)
 
 register_exception_handlers(app)
 
@@ -89,6 +90,27 @@ async def initialize_database():
                 conn.execute(text(sumsub_applicants_table))
                 conn.execute(text(users_table))
                 conn.execute(text(questionnaire_table))
+
+                try:
+                    conn.execute(text(alter_questionnaire_table_add_crm_sync))
+                except SQLAlchemyError as e:
+                    if "duplicate column name" in str(e).lower():
+                        logger.info(
+                            "Column crm_sync already exists, skipping migration"
+                        )
+                    else:
+                        raise
+
+                """try:
+                    conn.execute(text(alter_sumsub_applicants_table_add_crm_sync))
+                except SQLAlchemyError as e:
+                    if "duplicate column name" in str(e).lower():
+                        logger.info(
+                            "Column crm_sync_reject_reason already exists, skipping migration"
+                        )
+                    else:
+                        raise"""
+
             logger.info("Database tables initialized successfully")
 
             from src.database.core import SessionLocal
@@ -116,7 +138,7 @@ async def initialize_database():
 from pathlib import Path
 from sqlalchemy.orm import Session
 from src.database.core import SessionLocal
-from src.sumsub_questionnaire.bulk_import import process_csv_applicants
+from src.sumsub_csv_import.service import import_applicants_from_csv_no_dir_check
 
 
 @app.on_event("startup")
@@ -129,10 +151,21 @@ async def run_sumsub_csv_import() -> None:
     logger.info("Starting Sumsub CSV import from %s", csv_path)
     with SessionLocal() as session:
         try:
-            process_csv_applicants(csv_file=csv_path, session=session)
-            logger.info("Sumsub CSV import finished ✔")
+            summary = import_applicants_from_csv_no_dir_check(session, csv_path)
+            logger.info(
+                "Sumsub CSV import finished ✔ Inserted %s, skipped %s",
+                summary.inserted,
+                summary.skipped,
+            )
         except Exception as exc:
             logger.exception("Sumsub CSV import failed: %s", exc)
+    try:
+        csv_path.unlink()
+        logger.info("Deleted CSV file %s after import", csv_path)
+    except FileNotFoundError:
+        logger.warning("CSV file %s was already deleted", csv_path)
+    except Exception as exc:
+        logger.exception("Failed to delete CSV file %s: %s", csv_path, exc)
 
 
 @app.on_event("shutdown")
