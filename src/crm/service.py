@@ -62,8 +62,26 @@ SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID = load_sql(
     "sumsub_applicants/fetch_sumsub_applicant_pk_by_applicant_id.sql"
 )
 
+TRUE_SET = {"true", "t", "yes", "y", "1", "on", "checked"}
+FALSE_SET = {"false", "f", "no", "n", "0", "off", "unchecked"}
 
-def answer(
+
+def _to_bool_for_checkbox(raw: Any) -> bool:
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return raw != 0
+    s = str(raw).strip().lower()
+    if s in TRUE_SET:
+        return True
+    if s in FALSE_SET:
+        return False
+    return False
+
+
+"""def answer(
     question: str, raw: Any, *, typ: str = "text", chk: bool = False
 ) -> Dict[str, Any]:
     typ = "checkbox" if chk else typ
@@ -72,6 +90,22 @@ def answer(
     value = (
         "true" if chk and raw else "false" if chk else ("" if raw is None else str(raw))
     )
+    return {"question": question, "answer": {"type": typ, "value": value}}
+"""
+
+
+def answer(
+    question: str, raw: Any, *, typ: str = "text", chk: bool = False
+) -> Dict[str, Any]:
+    typ = "checkbox" if chk else typ
+    if typ not in ALLOWED_TYPES:
+        raise ValueError(f"type {typ} not allowed")
+
+    if chk:
+        value = "true" if _to_bool_for_checkbox(raw) else "false"
+    else:
+        value = "" if raw is None else str(raw)
+
     return {"question": question, "answer": {"type": typ, "value": value}}
 
 
