@@ -47,5 +47,5 @@ ON DUPLICATE KEY UPDATE
   updated_at       = VALUES(updated_at),
   updated_by       = VALUES(updated_by),
   is_active        = VALUES(is_active),
-  created_by       = VALUES(created_by)
+  created_by       = VALUES(created_by),
   reject_labels    = VALUES(reject_labels)

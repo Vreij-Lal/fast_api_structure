@@ -189,21 +189,19 @@ def import_applicants_from_csv(
                     session, created, review_result, reject_label, commit=False
                 )
 
-                stats.inserted += 1
-                existing_ids.add(aid)
+            stats.inserted += 1
+            existing_ids.add(aid)
 
-                to_sync_reject_labels.append(aid)
+            to_sync_reject_labels.append(aid)
 
-                statuses = check_sumsub_applicant_steps_bulk(
-                    session, ext_id, commit=False
-                )
+            statuses = check_sumsub_applicant_steps_bulk(session, ext_id, commit=False)
 
-                if (
-                    str(statuses.get("questionnaire", "")).upper() == "GREEN"
-                    and review_result.upper() == "GREEN"
-                ):
-                    fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
-                    stats.questionnaires += 1
+            if (
+                str(statuses.get("questionnaire", "")).upper() == "GREEN"
+                and review_result.upper() == "GREEN"
+            ):
+                fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
+                stats.questionnaires += 1
 
         except Exception as exc:
             stats.errors += 1
@@ -309,21 +307,19 @@ def import_applicants_from_csv_no_dir_check(
                     session, created, review_result, reject_label, commit=False
                 )
 
-                stats.inserted += 1
-                existing_ids.add(aid)
+            stats.inserted += 1
+            existing_ids.add(aid)
 
-                to_sync_reject_labels.append(aid)
+            to_sync_reject_labels.append(aid)
 
-                statuses = check_sumsub_applicant_steps_bulk(
-                    session, ext_id, commit=False
-                )
+            statuses = check_sumsub_applicant_steps_bulk(session, ext_id, commit=False)
 
-                if (
-                    str(statuses.get("questionnaire", "")).upper() == "GREEN"
-                    and review_result.upper() == "GREEN"
-                ):
-                    fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
-                    stats.questionnaires += 1
+            if (
+                str(statuses.get("questionnaire", "")).upper() == "GREEN"
+                and review_result.upper() == "GREEN"
+            ):
+                fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
+                stats.questionnaires += 1
 
         except Exception as exc:
             stats.errors += 1
