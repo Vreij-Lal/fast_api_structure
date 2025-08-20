@@ -186,9 +186,7 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
         answer("us_resident_or_citizen", row["us_taxpayer"], chk=True),
         answer("tin", row["us_tin"]),
         answer("tax_residency", row["other_country_tax"], chk=True),
-        answer(
-            "country_of_tax_residency", row["country_of_tax_residency"], typ="country"
-        ),
+        answer("country_of_tax_residency", row["country_of_tax_residency"]),
         answer("other_country_tax_number", row["other_country_tax_number"]),
         answer("account_currency", row["account_currency"]),
         answer("client_declaration", row["client_declaration_agree"], chk=True),
