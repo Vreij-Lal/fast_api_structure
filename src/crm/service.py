@@ -206,7 +206,7 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
     post_to_crm_questionnaire(body)
 
     try:
-        session.execute(text(SQL_UPDATE), {"id": q_pk})
+        session.execute(text(SQL_UPDATE), {"id": row["id"]})
         session.commit()
     except SQLAlchemyError:
         session.rollback()
