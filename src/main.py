@@ -58,7 +58,7 @@ def root():
 @app.get("/healthcheck")
 def root():
     logger.info("Healthcheck endpoint hit")
-    return {"message": "I AM ALIVE"}
+    return {"message": "I AM ALIVE AND WELL!"}
 
 
 schema_name = settings.schema_name

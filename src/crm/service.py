@@ -144,55 +144,68 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
     if not row:
         raise AppError("No Sumsub questionnaire for this user.", 404)
 
-    if row["crm_sync"]:
+    # if row["crm_sync"]:
+    # return "already"
+
+    if row.get("crm_sync"):
         return "already"
 
-    if (
+    """if (
         str(row["review_result"]).lower() != "green"
         or str(row["questionnaire_status"]).lower() != "green"
+    ):"""
+
+    if (
+        str(row.get("review_result", "")).lower() != "green"
+        or str(row.get("questionnaire_status", "")).lower() != "green"
     ):
         raise AppError("User is not fully verified in Sumsub.", 400)
 
     answers: List[Dict[str, Any]] = [
-        answer("residential_address", row["residential_address"]),
-        answer("politically_exposed_person", row["pep_status"], chk=True),
-        answer("employment_status", row["employment_status"]),
-        answer("industry", row["industry"]),
-        answer("gross_annual_income", row["gross_annual_income"]),
-        answer("net_asset_value", row["net_asset_value"]),
-        answer("expected_investment", row["expected_investment"]),
-        answer("source_of_wealth", row["source_of_wealth"]),
-        answer("proof_of_source_of_wealth", row["proof_sow_url"]),
+        answer("residential_address", row.get("residential_address")),
+        answer("politically_exposed_person", row.get("pep_status"), chk=True),
+        answer("employment_status", row.get("employment_status")),
+        answer("industry", row.get("industry")),
+        answer("gross_annual_income", row.get("gross_annual_income")),
+        answer("net_asset_value", row.get("net_asset_value")),
+        answer("expected_investment", row.get("expected_investment")),
+        answer("source_of_wealth", row.get("source_of_wealth")),
+        answer("proof_of_source_of_wealth", row.get("proof_sow_url")),
         answer(
             "sufficient_knowledge_and_experience_in_FX_and_CFDs",
-            row["fx_knowledge"],
+            row.get("fx_knowledge"),
             chk=True,
         ),
-        answer("assets_over_1.1_million", row["net_assets_over_1_1m"], chk=True),
+        answer("assets_over_1.1_million", row.get("net_assets_over_1_1m"), chk=True),
         answer(
-            "approved_or_acredited_by_financial_authority", row["accredited"], chk=True
+            "approved_or_acredited_by_financial_authority",
+            row.get("accredited"),
+            chk=True,
         ),
         answer(
             "employee_at_financial_institution",
-            row["employee_of_licensed_body"],
+            row.get("employee_of_licensed_body"),
             chk=True,
         ),
         answer(
             "classified_as_profesional_investor",
-            row["classified_professional"],
+            row.get("classified_professional"),
             chk=True,
         ),
-        answer("classified_as_ordinary_client", row["classified_ordinary"], chk=True),
-        answer("us_resident_or_citizen", row["us_taxpayer"], chk=True),
-        answer("tin", row["us_tin"]),
-        answer("tax_residency", row["other_country_tax"], chk=True),
-        answer("country_of_tax_residency", row["country_of_tax_residency"]),
-        answer("other_country_tax_number", row["other_country_tax_number"]),
-        answer("account_currency", row["account_currency"]),
-        answer("client_declaration", row["client_declaration_agree"], chk=True),
+        answer(
+            "classified_as_ordinary_client", row.get("classified_ordinary"), chk=True
+        ),
+        answer("us_resident_or_citizen", row.get("us_taxpayer"), chk=True),
+        answer("tin", row.get("us_tin")),
+        answer("tax_residency", row.get("other_country_tax"), chk=True),
+        answer("country_of_tax_residency", row.get("country_of_tax_residency")),
+        answer("other_country_tax_number", row.get("other_country_tax_number")),
+        answer("account_currency", row.get("account_currency")),
+        answer("client_declaration", row.get("client_declaration_agree"), chk=True),
     ]
 
-    ext_uid: str = row["external_user_id"] or ""
+    # ext_uid: str = row["external_user_id"] or ""
+    ext_uid: str = row.get("external_user_id") or ""
     try:
         crm_user_int = int(ext_uid.split(":")[-1])
     except ValueError:
@@ -206,7 +219,8 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
     post_to_crm_questionnaire(body)
 
     try:
-        session.execute(text(SQL_UPDATE), {"id": row["id"]})
+        # session.execute(text(SQL_UPDATE), {"id": row["id"]})
+        session.execute(text(SQL_UPDATE), {"id": row["questionnaire_id"]})
         session.commit()
     except SQLAlchemyError:
         session.rollback()
