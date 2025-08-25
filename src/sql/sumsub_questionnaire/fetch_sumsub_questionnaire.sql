@@ -1,10 +1,36 @@
 SELECT
-    q.*,
-    a.review_result,
-    a.questionnaire_status,
-    a.external_user_id
-FROM   sumsub_questionnaire AS q
-JOIN   sumsub_applicants AS a ON q.applicant_id = a.applicant_id
-WHERE  q.id = :id
-  AND  q.is_active = 1
-  AND  a.is_active = 1;
+  q.id                           AS questionnaire_id,
+  q.applicant_id                 AS questionnaire_applicant_id,
+  q.residential_address,
+  q.pep_status,
+  q.employment_status,
+  q.industry,
+  q.gross_annual_income,
+  q.net_asset_value,
+  q.expected_investment,
+  q.source_of_wealth,
+  q.proof_sow_url,
+  q.fx_knowledge,
+  q.net_assets_over_1_1m,
+  q.accredited,
+  q.employee_of_licensed_body,
+  q.classified_professional,
+  q.classified_ordinary,
+  q.us_taxpayer,
+  q.us_tin,
+  q.other_country_tax,
+  q.country_of_tax_residency,
+  q.other_country_tax_number,
+  q.account_currency,
+  q.client_declaration_agree,
+  q.crm_sync,
+  a.external_user_id,
+  a.review_result,
+  a.questionnaire_status
+FROM sumsub_questionnaire AS q
+JOIN sumsub_applicants     AS a
+  ON a.applicant_id = q.applicant_id
+WHERE a.id = :id
+   AND a.is_active = 1
+   AND q.is_active = 1
+LIMIT 1;
