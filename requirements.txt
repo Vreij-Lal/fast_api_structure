@@ -14,3 +14,4 @@ python-multipart==0.0.9
 pytest-mock==3.14.0
 python-dotenv==1.0.1
 pydantic-settings>=2.10.1
+asyncmy==0.2.9

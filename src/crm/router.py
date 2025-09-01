@@ -1,5 +1,5 @@
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.crm.service import (
     sync_user_sumsub_questionnaire,
     sync_sumsub_user_reject_labels,
@@ -22,8 +22,10 @@ router = APIRouter(prefix="/crm", tags=["crm"])
     response_model=GenericResponse[TokenResponse],
     dependencies=[Depends(require_superadmin)],
 )
-async def sync_user_questionnaire(userId: CrmUserSync, db: Session = Depends(get_db)):
-    result = sync_user_sumsub_questionnaire(db, userId)
+async def sync_user_questionnaire(
+    userId: CrmUserSync, db: AsyncSession = Depends(get_db)
+):
+    result = await sync_user_sumsub_questionnaire(db, userId)
     if result == "already":
         return JSONResponse(
             status_code=200,
@@ -41,9 +43,9 @@ async def sync_user_questionnaire(userId: CrmUserSync, db: Session = Depends(get
     dependencies=[Depends(require_superadmin)],
 )
 async def sync_sumsub__user_reject_labels(
-    userId: CrmUserSync, db: Session = Depends(get_db)
+    userId: CrmUserSync, db: AsyncSession = Depends(get_db)
 ):
-    result = sync_sumsub_user_reject_labels(db, userId)
+    result = await sync_sumsub_user_reject_labels(db, userId)
     if result == "already":
         return JSONResponse(
             status_code=200,
@@ -60,8 +62,8 @@ async def sync_sumsub__user_reject_labels(
     response_model=GenericResponse[TokenResponse],
     dependencies=[Depends(require_superadmin)],
 )
-async def sync_user_steps(userId: CrmUserSync, db: Session = Depends(get_db)):
-    result = sync_sumsub_user_step_statuses(db, userId)
+async def sync_user_steps(userId: CrmUserSync, db: AsyncSession = Depends(get_db)):
+    result = await sync_sumsub_user_step_statuses(db, userId)
     if result == "already":
         return JSONResponse(
             status_code=200,

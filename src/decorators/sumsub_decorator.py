@@ -1,7 +1,7 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import jwt, JWTError
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 import logging
 
 from src.app.config import settings
@@ -17,7 +17,7 @@ bearer = HTTPBearer(auto_error=False)
 
 async def require_sumsub(
     creds: HTTPAuthorizationCredentials = Depends(bearer),
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
 
     if not creds or creds.scheme.lower() != "bearer":
@@ -48,7 +48,7 @@ async def require_sumsub(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient privileges")
 
     try:
-        row = get_user_by_token(db, token)
+        row = await get_user_by_token(db, token)
     except Exception:
         row = None
 

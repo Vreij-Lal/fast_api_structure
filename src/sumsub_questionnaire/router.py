@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.app.dependencies import get_db
 from src.sumsub_questionnaire.models import QuestionnaireFetchRequest
 from src.sumsub_questionnaire.service import fetch_and_save_sumsub_questionnaire
@@ -17,9 +17,9 @@ router = APIRouter(prefix="/questionnaire", tags=["questionnaire"])
 )
 async def api_fetch_and_save_questionnaire(
     data: QuestionnaireFetchRequest,
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = fetch_and_save_sumsub_questionnaire(data.applicant_id, db)
+    result = await fetch_and_save_sumsub_questionnaire(data.applicant_id, db)
     return JSONResponse(
         status_code=201,
         content=make_response(

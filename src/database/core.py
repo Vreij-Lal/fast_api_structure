@@ -1,7 +1,7 @@
 import os
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 load_dotenv()
@@ -15,7 +15,7 @@ DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", 20))
 DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", 3600))
 DB_POOL_TIMEOUT = int(os.getenv("DB_POOL_TIMEOUT", 30))
 
-engine = create_engine(
+async_engine = create_async_engine(
     DATABASE_URL,
     echo=False,
     future=True,
@@ -26,13 +26,26 @@ engine = create_engine(
     pool_timeout=DB_POOL_TIMEOUT,
 )
 SessionLocal = sessionmaker(
-    autocommit=False,
+    class_=AsyncSession,
     autoflush=False,
-    bind=engine,
+    expire_on_commit=False,
+    bind=async_engine,
     future=True,
 )
+_SQL_CACHE = {}
+
+AsyncSessionLocal = SessionLocal
 
 
 def load_sql(path: str) -> str:
+    if path in _SQL_CACHE:
+        return _SQL_CACHE[path]
+
     base = os.path.join(os.path.dirname(__file__), "..", "sql")
-    return open(os.path.join(base, path), encoding="utf-8").read()
+    full_path = os.path.join(base, path)
+
+    with open(full_path, encoding="utf-8") as f:
+        sql = f.read()
+
+    _SQL_CACHE[path] = sql
+    return sql
