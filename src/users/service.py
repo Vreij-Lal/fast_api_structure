@@ -4,7 +4,7 @@ import hashlib
 from typing import Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.logger import logger
 from src.utils.exceptions import AppError
 from src.utils.jwt_handler import create_access_token
@@ -14,7 +14,6 @@ import src.sql.constants.users_constants as user
 from src.app.constants import SUMSUB, SUPERADMIN
 from jose import jwt, JWTError
 import os
-import hashlib
 import binascii
 from src.app.config import settings
 from src.database.core import load_sql
@@ -52,19 +51,20 @@ def verify_password(password: str, salt_hex: str, hash_hex: str) -> bool:
     return hmac.compare_digest(new_hash, hash_hex)
 
 
-def get_user_by_email(session: Session, email: str):
+async def get_user_by_email(session: AsyncSession, email: str):
     stmt = text(load_sql("users/get_user_by_email.sql"))
-    return session.execute(stmt, {"email": email}).mappings().first()
+    result = await session.execute(stmt, {"email": email})
+    return result.mappings().first()
 
 
-def create_user(
-    session: Session, data: UserCreate, created_by: Optional[int] = None
+async def create_user(
+    session: AsyncSession, data: UserCreate, created_by: Optional[int] = None
 ) -> Tuple[UserCreateResponse, TokenResponse]:
     logger.debug(f"Creating user: {data.email}")
     from src.app.context import get_current_user_id
 
     created_by = get_current_user_id()
-    if get_user_by_email(session, data.email):
+    if await get_user_by_email(session, data.email):
         raise AppError(400, "Email already registered.")
 
     salt_hex, pwd_hash = hash_password(data.password)
@@ -72,7 +72,7 @@ def create_user(
 
     try:
         stmt = text(load_sql("users/create_user.sql"))
-        session.execute(
+        await session.execute(
             stmt,
             {
                 "first_name": data.first_name,
@@ -86,21 +86,23 @@ def create_user(
                 "role": data.role,
             },
         )
-        session.commit()
+        await session.commit()
         logger.info(f"User created: {data.email}")
 
         user_row = (
-            session.execute(
-                text(
-                    f"""
+            (
+                await session.execute(
+                    text(
+                        f"""
                 SELECT {user_constants.COL_ID}, 
                        {user_constants.COL_EMAIL}, 
                        {user_constants.COL_CREATED_AT}
                 FROM {user_constants.TABLE_USERS} 
                 WHERE {user_constants.COL_EMAIL} = :email
             """
-                ),
-                {"email": data.email},
+                    ),
+                    {"email": data.email},
+                )
             )
             .mappings()
             .first()
@@ -114,8 +116,10 @@ def create_user(
         )
 
         stmt2 = text(load_sql("users/update_user_token.sql"))
-        session.execute(stmt2, {"token": token, "id": user_row[user_constants.COL_ID]})
-        session.commit()
+        await session.execute(
+            stmt2, {"token": token, "id": user_row[user_constants.COL_ID]}
+        )
+        await session.commit()
 
         return (
             UserCreateResponse(
@@ -127,14 +131,16 @@ def create_user(
         )
 
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("Database error during applicant creation")
         raise
 
 
-def authenticate_user(session: Session, email: str, raw_password: str) -> TokenResponse:
+async def authenticate_user(
+    session: AsyncSession, email: str, raw_password: str
+) -> TokenResponse:
     logger.debug(f"Authenticating user: {email}")
-    user_row = get_user_by_email(session, email)
+    user_row = await get_user_by_email(session, email)
 
     if not user_row or not verify_password(
         raw_password,
@@ -158,24 +164,26 @@ def authenticate_user(session: Session, email: str, raw_password: str) -> TokenR
     token = create_access_token({"sub": email}, expires_delta=None)
 
     stmt = text(load_sql("users/update_user_token.sql"))
-    session.execute(stmt, {"token": token, "id": user_row[user_constants.COL_ID]})
-    session.commit()
+    await session.execute(stmt, {"token": token, "id": user_row[user_constants.COL_ID]})
+    await session.commit()
 
     logger.info(f"Stored new token for {email}")
     return TokenResponse(access_token=token)
 
 
-def create_sumsub_user(session: Session) -> str:
+async def create_sumsub_user(session: AsyncSession) -> str:
     logger.debug("Checking for existing SUMSUB user")
     try:
 
         row = (
-            session.execute(
-                text(
-                    f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
-                    f"FROM {user.TABLE_USERS} WHERE {user.COL_ROLE} = :role"
-                ),
-                {"role": SUMSUB},
+            (
+                await session.execute(
+                    text(
+                        f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
+                        f"FROM {user.TABLE_USERS} WHERE {user.COL_ROLE} = :role"
+                    ),
+                    {"role": SUMSUB},
+                )
             )
             .mappings()
             .first()
@@ -195,33 +203,16 @@ def create_sumsub_user(session: Session) -> str:
                 logger.warning("Existing token invalid, generating new one")
 
         if not row:
-            """logger.info("Creating new SUMSUB service user")
-            salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
-            now = datetime.now()
-
-            session.execute(
-                text(load_sql("users/create_user.sql")),
-                {
-                    "first_name": SUMSUB,
-                    "last_name": "Service",
-                    "email": settings.sumsub_user_email,
-                    "salt": salt_hex,
-                    "password": pwd_hash,
-                    "created_at": now,
-                    "created_by": None,
-                    "is_active": True,
-                    "role": SUMSUB,
-                },
-            )
-            session.commit()"""
             logger.info("Creating new SUMSUB service user")
             salt_hex, pwd_hash = hash_password(settings.sumsub_secret)
             now = datetime.now()
 
             id2_row = (
-                session.execute(
-                    text(load_sql("users/get_user_by_id.sql")),
-                    {"id": 2},
+                (
+                    await session.execute(
+                        text(load_sql("users/get_user_by_id.sql")),
+                        {"id": 2},
+                    )
                 )
                 .mappings()
                 .first()
@@ -233,7 +224,7 @@ def create_sumsub_user(session: Session) -> str:
                 id2_row.get(user_constants.COL_ROLE),
             )
         else:
-            session.execute(
+            await session.execute(
                 text(load_sql("users/insert_user_with_id.sql")),
                 {
                     "id": 2,
@@ -243,20 +234,22 @@ def create_sumsub_user(session: Session) -> str:
                     "salt": salt_hex,
                     "password": pwd_hash,
                     "created_at": now,
-                    "created_by": 1,  # seeded by app/system
+                    "created_by": 1,
                     "updated_at": now,
                     "updated_by": 1,
                     "role": SUMSUB,
                 },
             )
-            session.commit()
+            await session.commit()
             row = (
-                session.execute(
-                    text(
-                        f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
-                        f"FROM {user.TABLE_USERS} WHERE email = :email"
-                    ),
-                    {"email": settings.sumsub_user_email},
+                (
+                    await session.execute(
+                        text(
+                            f"SELECT {user.COL_ID}, {user.COL_TOKEN} "
+                            f"FROM {user.TABLE_USERS} WHERE email = :email"
+                        ),
+                        {"email": settings.sumsub_user_email},
+                    )
                 )
                 .mappings()
                 .first()
@@ -269,42 +262,44 @@ def create_sumsub_user(session: Session) -> str:
             expires_delta=None,
         )
 
-        session.execute(
+        await session.execute(
             text(load_sql("users/update_user_token.sql")),
             {"token": token, "id": row[user.COL_ID]},
         )
-        session.commit()
+        await session.commit()
         logger.info("SUMSUB token generated and stored")
         return token
 
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("Database error in create_sumsub_user")
         raise
     except JWTError as e:
-        session.rollback()
+        await session.rollback()
         logger.error(f"JWT generation failed: {e}")
         raise AppError(500, "Token generation failed")
 
 
-def get_user_by_token(session: Session, token: str) -> Optional[RowMapping]:
+async def get_user_by_token(session: AsyncSession, token: str) -> Optional[RowMapping]:
 
     stmt = text(load_sql("users/get_user_by_token.sql"))
     try:
-        result = session.execute(stmt, {"token": token})
+        result = await session.execute(stmt, {"token": token})
         return result.mappings().first()
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         raise
 
 
-def create_superadmin(session: Session) -> TokenResponse:
+async def create_superadmin(session: AsyncSession) -> TokenResponse:
     logger.debug("Checking for existing superadmin")
     try:
         id1_row = (
-            session.execute(
-                text(load_sql("users/get_user_by_id.sql")),
-                {"id": 1},
+            (
+                await session.execute(
+                    text(load_sql("users/get_user_by_id.sql")),
+                    {"id": 1},
+                )
             )
             .mappings()
             .first()
@@ -330,13 +325,15 @@ def create_superadmin(session: Session) -> TokenResponse:
             return TokenResponse(access_token="")
 
         row = (
-            session.execute(
-                text(
-                    f"SELECT {user_constants.COL_ID}, {user_constants.COL_TOKEN} "
-                    f"FROM {user_constants.TABLE_USERS} "
-                    f"WHERE {user_constants.COL_ROLE} = :role"
-                ),
-                {"role": SUPERADMIN},
+            (
+                await session.execute(
+                    text(
+                        f"SELECT {user_constants.COL_ID}, {user_constants.COL_TOKEN} "
+                        f"FROM {user_constants.TABLE_USERS} "
+                        f"WHERE {user_constants.COL_ROLE} = :role"
+                    ),
+                    {"role": SUPERADMIN},
+                )
             )
             .mappings()
             .first()
@@ -360,26 +357,8 @@ def create_superadmin(session: Session) -> TokenResponse:
             logger.info("Bootstrapping superadmin")
             salt_hex, pwd_hash = hash_password(settings.superadmin_password)
             now = datetime.now()
-
-            # stmt = text(load_sql("users/create_user.sql"))
-            # session.execute(
-            #    stmt,
-            #    {
-            #        "first_name": "Super",
-            #        "last_name": "Admin",
-            #        "email": settings.superadmin_email,
-            #        "salt": salt_hex,
-            #        "password": pwd_hash,
-            #        "created_at": now,
-            #        "created_by": None,
-            #        "is_active": True,
-            #        "role": SUPERADMIN,
-            #    },
-            # )
-            # session.commit()
-
             stmt = text(load_sql("users/insert_user_with_id.sql"))
-            session.execute(
+            await session.execute(
                 stmt,
                 {
                     "id": 1,
@@ -395,15 +374,17 @@ def create_superadmin(session: Session) -> TokenResponse:
                     "role": SUPERADMIN,
                 },
             )
-            session.commit()
+            await session.commit()
             new_row = (
-                session.execute(
-                    text(
-                        f"SELECT {user_constants.COL_ID} "
-                        f"FROM {user_constants.TABLE_USERS} "
-                        f"WHERE {user_constants.COL_EMAIL} = :email"
-                    ),
-                    {"email": settings.superadmin_email},
+                (
+                    await session.execute(
+                        text(
+                            f"SELECT {user_constants.COL_ID} "
+                            f"FROM {user_constants.TABLE_USERS} "
+                            f"WHERE {user_constants.COL_EMAIL} = :email"
+                        ),
+                        {"email": settings.superadmin_email},
+                    )
                 )
                 .mappings()
                 .first()
@@ -417,17 +398,17 @@ def create_superadmin(session: Session) -> TokenResponse:
         )
 
         stmt2 = text(load_sql("users/update_user_token.sql"))
-        session.execute(stmt2, {"token": token, "id": super_id})
-        session.commit()
+        await session.execute(stmt2, {"token": token, "id": super_id})
+        await session.commit()
 
         logger.info("Superadmin token generated & stored")
         return TokenResponse(access_token=token)
 
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("Error in create_superadmin")
         raise
     except JWTError as e:
-        session.rollback()
+        await session.rollback()
         logger.error(f"JWT generation failed: {e}")
         raise AppError(500, "Token generation failed")

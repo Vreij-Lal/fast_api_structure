@@ -2,7 +2,7 @@ import httpx
 import hmac
 import hashlib
 import time
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from datetime import datetime
 from src.app.context import get_current_user_id
@@ -26,7 +26,7 @@ from src.app.constants import (
 )
 
 
-def create_questionnaire(session, data):
+async def create_questionnaire(session: AsyncSession, data):
     now = datetime.now()
     user_id = get_current_user_id()
     params = {
@@ -72,11 +72,11 @@ def create_questionnaire(session, data):
 
     try:
         stmt = text(load_sql("sumsub_questionnaire/insert_sumsub_questionnaire.sql"))
-        session.execute(stmt, params)
-        session.commit()
+        await session.execute(stmt, params)
+        await session.commit()
         return True
     except Exception as e:
-        session.rollback()
+        await session.rollback()
         import traceback
 
         logging.error(
@@ -85,7 +85,7 @@ def create_questionnaire(session, data):
         raise AppError(500, f"DB error: {str(e)}")
 
 
-def fetch_sumsub_applicant(applicant_id: str) -> dict:
+async def fetch_sumsub_applicant(applicant_id: str) -> dict:
     path = SUMSUB_QUESTIONNAIRE_PATH.format(applicant_id=applicant_id)
     url = f"{SUMSUB_BASE_URL}{path}"
 
@@ -101,7 +101,8 @@ def fetch_sumsub_applicant(applicant_id: str) -> dict:
         X_APP_ACCESS_TS_HDR: ts,
         X_APP_ACCESS_SIG_HDR: sig,
     }
-    resp = httpx.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
     if resp.status_code != 200:
         raise AppError(
             f"Sumsub returned {resp.status_code}: {resp.text}", resp.status_code
@@ -109,8 +110,8 @@ def fetch_sumsub_applicant(applicant_id: str) -> dict:
     return resp.json()
 
 
-def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: Session):
-    sumsub_data = fetch_sumsub_applicant(applicant_id)
+async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncSession):
+    sumsub_data = await fetch_sumsub_applicant(applicant_id)
     if not sumsub_data:
         raise AppError("SumSub returned empty data", 400)
     mapped = map_sumsub_to_questionnaire(sumsub_data)
@@ -118,12 +119,12 @@ def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: Session):
         model = QuestionnaireCreate(**mapped)
     except ValidationError as ve:
         raise ve
-    create_questionnaire(session, model)
+    await create_questionnaire(session, model)
     return mapped
 
 
 # BULK
-def create_questionnaire_bulk(session, data):
+async def create_questionnaire_bulk(session: AsyncSession, data):
     now = datetime.now()
     user_id = 1
     params = {
@@ -169,11 +170,11 @@ def create_questionnaire_bulk(session, data):
 
     try:
         stmt = text(load_sql("sumsub_questionnaire/insert_sumsub_questionnaire.sql"))
-        session.execute(stmt, params)
-        session.commit()
+        await session.execute(stmt, params)
+        await session.commit()
         return True
     except Exception as e:
-        session.rollback()
+        await session.rollback()
         import traceback
 
         logging.error(
@@ -182,18 +183,18 @@ def create_questionnaire_bulk(session, data):
         raise AppError(500, f"DB error: {str(e)}")
 
 
-def fetch_and_save_sumsub_questionnaire_bulk(
-    applicant_id: str, session: Session
+async def fetch_and_save_sumsub_questionnaire_bulk(
+    applicant_id: str, session: AsyncSession
 ) -> dict:
     try:
-        sumsub_data = fetch_sumsub_applicant(applicant_id)
+        sumsub_data = await fetch_sumsub_applicant(applicant_id)
         if not sumsub_data:
             raise AppError("Empty SumSub data", 400)
 
         mapped = map_sumsub_to_questionnaire(sumsub_data)
         model = QuestionnaireCreate(**mapped)
 
-        create_questionnaire_bulk(session, model)
+        await create_questionnaire_bulk(session, model)
         return mapped
 
     except ValidationError as ve:

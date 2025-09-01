@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Sequence
 import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.logger import logger
 from src.crm.models import CrmUserSync
@@ -81,19 +81,6 @@ def _to_bool_for_checkbox(raw: Any) -> bool:
     return False
 
 
-"""def answer(
-    question: str, raw: Any, *, typ: str = "text", chk: bool = False
-) -> Dict[str, Any]:
-    typ = "checkbox" if chk else typ
-    if typ not in ALLOWED_TYPES:
-        raise ValueError(f"type {typ} not allowed")
-    value = (
-        "true" if chk and raw else "false" if chk else ("" if raw is None else str(raw))
-    )
-    return {"question": question, "answer": {"type": typ, "value": value}}
-"""
-
-
 def answer(
     question: str, raw: Any, *, typ: str = "text", chk: bool = False
 ) -> Dict[str, Any]:
@@ -109,14 +96,14 @@ def answer(
     return {"question": question, "answer": {"type": typ, "value": value}}
 
 
-def post_to_crm_questionnaire(body: dict[str, Any]) -> None:
-    response = httpx.post(
-        CRM_URL,
-        params={"version": FX_BACK_OFFICE_API_VERSION},
-        headers={"Authorization": f"Bearer {CRM_TOKEN}"},
-        json=body,
-        timeout=TIMEOUT,
-    )
+async def post_to_crm_questionnaire(body: dict[str, Any]) -> None:
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        response = await client.post(
+            CRM_URL,
+            params={"version": FX_BACK_OFFICE_API_VERSION},
+            headers={"Authorization": f"Bearer {CRM_TOKEN}"},
+            json=body,
+        )
 
     if response.status_code not in (200, 201):
         logger.error(
@@ -131,12 +118,14 @@ def post_to_crm_questionnaire(body: dict[str, Any]) -> None:
         )
 
 
-def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
+async def sync_user_sumsub_questionnaire(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
     q_pk: int = dto.id
     logger.debug("Sync attempt for applicants.id=%s", q_pk)
 
     try:
-        row = session.execute(text(SQL_FETCH), {"id": q_pk}).mappings().first()
+        row = await session.execute(text(SQL_FETCH), {"id": q_pk}).mappings().first()
     except SQLAlchemyError:
         logger.exception("Database read error")
         raise AppError("Database error.", 500)
@@ -144,16 +133,8 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
     if not row:
         raise AppError("No Sumsub questionnaire for this user.", 404)
 
-    # if row["crm_sync"]:
-    # return "already"
-
     if row.get("crm_sync"):
         return "already"
-
-    """if (
-        str(row["review_result"]).lower() != "green"
-        or str(row["questionnaire_status"]).lower() != "green"
-    ):"""
 
     if (
         str(row.get("review_result", "")).lower() != "green"
@@ -204,7 +185,6 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
         answer("client_declaration", row.get("client_declaration_agree"), chk=True),
     ]
 
-    # ext_uid: str = row["external_user_id"] or ""
     ext_uid: str = row.get("external_user_id") or ""
     try:
         crm_user_int = int(ext_uid.split(":")[-1])
@@ -216,14 +196,13 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
         "configId": 50,
         "sections": [{"title": "Sumsub Questionnaire", "answers": answers}],
     }
-    post_to_crm_questionnaire(body)
+    await post_to_crm_questionnaire(body)
 
     try:
-        # session.execute(text(SQL_UPDATE), {"id": row["id"]})
-        session.execute(text(SQL_UPDATE), {"id": row["questionnaire_id"]})
-        session.commit()
+        await session.execute(text(SQL_UPDATE), {"id": row["questionnaire_id"]})
+        await session.commit()
     except SQLAlchemyError:
-        session.rollback()
+        await session.rollback()
         logger.exception("DB update error")
         raise AppError("Database error.", 500)
 
@@ -231,15 +210,15 @@ def sync_user_sumsub_questionnaire(session: Session, dto: CrmUserSync) -> str:
     return "new"
 
 
-def post_to_crm_update_user(body: dict[str, Any]) -> None:
+async def post_to_crm_update_user(body: dict[str, Any]) -> None:
     url = f"{FX_BACK_OFFICE_REST_API_BASE_URL}{FX_BACK_OFFICE_UPDATE_USER_ENDPOINT}"
-    response = httpx.post(
-        url,
-        params={"version": FX_BACK_OFFICE_API_VERSION},
-        headers={"Authorization": f"Bearer {CRM_TOKEN}"},
-        json=body,
-        timeout=TIMEOUT,
-    )
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        response = await client.post(
+            url,
+            params={"version": FX_BACK_OFFICE_API_VERSION},
+            headers={"Authorization": f"Bearer {CRM_TOKEN}"},
+            json=body,
+        )
 
     if response.status_code not in (200, 201):
         logger.error(
@@ -254,13 +233,17 @@ def post_to_crm_update_user(body: dict[str, Any]) -> None:
         )
 
 
-def sync_sumsub_user_reject_labels(session: Session, dto: CrmUserSync) -> str:
+async def sync_sumsub_user_reject_labels(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
     a_pk: int = dto.id
     logger.debug("Sync attempt for applicants.id=%s (rejection reason)", a_pk)
 
     try:
         row = (
-            session.execute(text(SQL_FETCH_REJECTION), {"id": a_pk}).mappings().first()
+            (await session.execute(text(SQL_FETCH_REJECTION), {"id": a_pk}))
+            .mappings()
+            .first()
         )
     except SQLAlchemyError:
         logger.exception("Database read error")
@@ -289,22 +272,24 @@ def sync_sumsub_user_reject_labels(session: Session, dto: CrmUserSync) -> str:
     }
 
     logger.debug("CRM /rest/users/update BODY = %s", body)
-    post_to_crm_update_user(body)
+    await post_to_crm_update_user(body)
 
     logger.info("User %s rejection reason synced to CRM custom field", a_pk)
     return "new"
 
 
-def sync_sumsub_user_reject_labels_by_applicant_id(
-    session: Session, applicant_id: str
+async def sync_sumsub_user_reject_labels_by_applicant_id(
+    session: AsyncSession, applicant_id: str
 ) -> str:
     logger.debug("Sync attempt for applicants.id=%s (rejection reason)", applicant_id)
 
     try:
         row = (
-            session.execute(
-                text(SQL_FETCH_REJECTION_BY_APPLICANT_ID),
-                {"applicant_id": applicant_id},
+            (
+                await session.execute(
+                    text(SQL_FETCH_REJECTION_BY_APPLICANT_ID),
+                    {"applicant_id": applicant_id},
+                )
             )
             .mappings()
             .first()
@@ -315,10 +300,6 @@ def sync_sumsub_user_reject_labels_by_applicant_id(
 
     if not row:
         raise AppError("No Sumsub applicant found for this user.", 404)
-
-    """review_result = (row.get("review_result") or "").strip().lower()
-    if review_result != "red":
-        raise AppError("User is not rejected in Sumsub.", 400)"""
 
     rejection_text = (row.get("reject_labels") or NOT_APPLICABLE).strip()
 
@@ -336,14 +317,14 @@ def sync_sumsub_user_reject_labels_by_applicant_id(
     }
 
     logger.debug("CRM /rest/users/update BODY = %s", body)
-    post_to_crm_update_user(body)
+    await post_to_crm_update_user(body)
 
     logger.info("User %s rejection reason synced to CRM custom field", applicant_id)
     return "new"
 
 
-def sync_sumsub_user_reject_labels_by_applicant_id_bulk(
-    session: Session,
+async def sync_sumsub_user_reject_labels_by_applicant_id_bulk(
+    session: AsyncSession,
     applicant_ids: Sequence[str],
     *,
     commit: bool = True,
@@ -366,8 +347,8 @@ def sync_sumsub_user_reject_labels_by_applicant_id_bulk(
 
     for aid in unique:
         try:
-            with session.begin_nested():
-                sync_sumsub_user_reject_labels_by_applicant_id(session, aid)
+            async with session.begin_nested():
+                await sync_sumsub_user_reject_labels_by_applicant_id(session, aid)
             synced += 1
         except AppError as e:
             failed += 1
@@ -378,11 +359,11 @@ def sync_sumsub_user_reject_labels_by_applicant_id_bulk(
 
     try:
         if commit:
-            session.commit()
+            await session.commit()
         else:
-            session.flush()
+            await session.flush()
     except Exception:
-        session.rollback()
+        await session.rollback()
         logger.exception("CRM bulk sync final commit failed")
         raise
 
@@ -393,12 +374,18 @@ def sync_sumsub_user_reject_labels_by_applicant_id_bulk(
 # steps
 
 
-def sync_sumsub_user_step_statuses(session: Session, dto: CrmUserSync) -> str:
+async def sync_sumsub_user_step_statuses(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
     a_pk: int = dto.id
     logger.debug("CRM sync (steps) attempt for applicants.id=%s", a_pk)
 
     try:
-        row = session.execute(text(SQL_FETCH_STEPS), {"id": a_pk}).mappings().first()
+        row = (
+            await session.execute(text(SQL_FETCH_STEPS), {"id": a_pk})
+            .mappings()
+            .first()
+        )
     except SQLAlchemyError:
         logger.exception("Database read error")
         raise AppError("Database error.", 500)
@@ -412,7 +399,6 @@ def sync_sumsub_user_step_statuses(session: Session, dto: CrmUserSync) -> str:
     except ValueError:
         raise AppError("Malformed external_user_id.", 500)
 
-    # Normalize status values to strings (None -> "PENDING" for CRM)
     def norm(val: object) -> str:
         v = (val or "").strip().upper()
         return v if v in {"GREEN", "RED", "PENDING"} else ("PENDING" if not v else v)
@@ -437,7 +423,7 @@ def sync_sumsub_user_step_statuses(session: Session, dto: CrmUserSync) -> str:
     logger.info("CRM sync (steps) -> user=%s", crm_user_int)
 
     try:
-        post_to_crm_update_user(body)
+        await post_to_crm_update_user(body)
     except Exception:
         logger.exception("CRM sync (steps) failed for applicants.id=%s", a_pk)
         raise AppError("CRM sync error.", 502)
@@ -445,14 +431,16 @@ def sync_sumsub_user_step_statuses(session: Session, dto: CrmUserSync) -> str:
     return "ok"
 
 
-def sync_sumsub_user_step_statuses_by_applicant_id(
-    session: Session, applicant_id: str
+async def sync_sumsub_user_step_statuses_by_applicant_id(
+    session: AsyncSession, applicant_id: str
 ) -> str:
     try:
         row = (
-            session.execute(
-                text(SQL_FETCH_STEPS_BY_APPLICANT_ID),
-                {"applicant_id": applicant_id},
+            (
+                await session.execute(
+                    text(SQL_FETCH_STEPS_BY_APPLICANT_ID),
+                    {"applicant_id": applicant_id},
+                )
             )
             .mappings()
             .first()
@@ -494,7 +482,7 @@ def sync_sumsub_user_step_statuses_by_applicant_id(
     logger.info("CRM sync (steps) by applicant_id -> user=%s", crm_user_int)
 
     try:
-        post_to_crm_update_user(body)
+        await post_to_crm_update_user(body)
     except Exception:
         logger.exception(
             "CRM sync (steps) failed for applicant_id=%s",
@@ -505,8 +493,8 @@ def sync_sumsub_user_step_statuses_by_applicant_id(
     return "ok"
 
 
-def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
-    session: Session,
+async def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
+    session: AsyncSession,
     applicant_ids: Sequence[str | int],
     *,
     commit: bool = True,
@@ -523,8 +511,8 @@ def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
 
     for aid in unique:
         try:
-            with session.begin_nested():
-                sync_sumsub_user_step_statuses_by_applicant_id(session, aid)
+            async with session.begin_nested():
+                await sync_sumsub_user_step_statuses_by_applicant_id(session, aid)
             synced += 1
         except AppError:
             failed += 1
@@ -535,11 +523,11 @@ def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
 
     try:
         if commit:
-            session.commit()
+            await session.commit()
         else:
-            session.flush()
+            await session.flush()
     except Exception:
-        session.rollback()
+        await session.rollback()
         logger.exception("CRM steps bulk sync final commit failed")
         raise
 
@@ -547,8 +535,8 @@ def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
     return {"synced": synced, "failed": failed}
 
 
-def sync_user_sumsub_questionnaire_by_applicant_id(
-    session: Session, applicant_id: str
+async def sync_user_sumsub_questionnaire_by_applicant_id(
+    session: AsyncSession, applicant_id: str
 ) -> str:
     aid = (applicant_id or "").strip()
     if not aid:
@@ -556,9 +544,11 @@ def sync_user_sumsub_questionnaire_by_applicant_id(
 
     try:
         row = (
-            session.execute(
-                text(SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID),
-                {"applicant_id": aid},
+            (
+                await session.execute(
+                    text(SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID),
+                    {"applicant_id": aid},
+                )
             )
             .mappings()
             .first()
@@ -572,11 +562,11 @@ def sync_user_sumsub_questionnaire_by_applicant_id(
 
     dto = CrmUserSync(id=int(row["id"]))
     logger.debug("Questionnaire sync via PK id=%s (applicant_id=%s)", dto.id, aid)
-    return sync_user_sumsub_questionnaire(session, dto)
+    return await sync_user_sumsub_questionnaire(session, dto)
 
 
-def sync_user_sumsub_questionnaire_by_applicant_id_bulk(
-    session: Session,
+async def sync_user_sumsub_questionnaire_by_applicant_id_bulk(
+    session: AsyncSession,
     applicant_ids: Sequence[str],
     *,
     commit: bool = True,
@@ -600,8 +590,8 @@ def sync_user_sumsub_questionnaire_by_applicant_id_bulk(
 
     for aid in unique:
         try:
-            with session.begin_nested():
-                sync_user_sumsub_questionnaire_by_applicant_id(session, aid)
+            async with session.begin_nested():
+                await sync_user_sumsub_questionnaire_by_applicant_id(session, aid)
             synced += 1
         except AppError as e:
             failed += 1
@@ -612,11 +602,11 @@ def sync_user_sumsub_questionnaire_by_applicant_id_bulk(
 
     try:
         if commit:
-            session.commit()
+            await session.commit()
         else:
-            session.flush()
+            await session.flush()
     except Exception:
-        session.rollback()
+        await session.rollback()
         logger.exception("CRM questionnaire bulk sync final commit failed")
         raise
 
