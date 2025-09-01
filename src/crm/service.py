@@ -125,7 +125,7 @@ async def sync_user_sumsub_questionnaire(
     logger.debug("Sync attempt for applicants.id=%s", q_pk)
 
     try:
-        row = await session.execute(text(SQL_FETCH), {"id": q_pk}).mappings().first()
+        row = (await session.execute(text(SQL_FETCH), {"id": q_pk})).mappings().first()
     except SQLAlchemyError:
         logger.exception("Database read error")
         raise AppError("Database error.", 500)
@@ -382,7 +382,7 @@ async def sync_sumsub_user_step_statuses(
 
     try:
         row = (
-            await session.execute(text(SQL_FETCH_STEPS), {"id": a_pk})
+            (await session.execute(text(SQL_FETCH_STEPS), {"id": a_pk}))
             .mappings()
             .first()
         )
