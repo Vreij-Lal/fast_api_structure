@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, UploadFile, File
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.dependencies import get_db
 from src.utils.response_builder import make_response
@@ -22,9 +22,9 @@ router = APIRouter(prefix="/sumsub/csv-import", tags=["sumsub", "csv-import"])
 )
 async def api_import_sumsub_csv(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
-    summary = import_applicants_from_csv(db, file.file)
+    summary = await import_applicants_from_csv(db, file.file)
 
     return JSONResponse(
         status_code=200,

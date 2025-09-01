@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.dependencies import get_db
 from src.sumsub_applicants.models import (
@@ -27,9 +27,9 @@ router = APIRouter(prefix="/sumsub/applicants", tags=["sumsub"])
 )
 async def api_create_applicant(
     data: ApplicantCreated,
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ):
-    create_sumsub_applicant(db, data)
+    await create_sumsub_applicant(db, data)
     return JSONResponse(
         status_code=201,
         content=make_response(None, 201, "Applicant created successfully."),
@@ -43,9 +43,9 @@ async def api_create_applicant(
 )
 async def api_review_applicant(
     data: ApplicantReviewed,
-    db: Session = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ):
-    review_sumsub_applicant(db, data)
+    await review_sumsub_applicant(db, data)
     return JSONResponse(
         status_code=200,
         content=make_response(None, 200, "Applicant reviewed successfully."),
@@ -58,9 +58,9 @@ async def api_review_applicant(
     dependencies=[Depends(require_sumsub)],
 )
 async def api_get_sumsub_status(
-    data: SumsubStatusRequest, db: Session = Depends(get_db)
+    data: SumsubStatusRequest, db: AsyncSession = Depends(get_db)
 ):
-    result = check_sumsub_applicant_steps(db, data.applicant_id)
+    result = await check_sumsub_applicant_steps(db, data.applicant_id)
     return JSONResponse(
         status_code=200,
         content=make_response(result, 200, "Sumsub statuses fetched successfully."),

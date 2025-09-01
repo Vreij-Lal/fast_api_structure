@@ -2,15 +2,15 @@ from typing import Optional, TypeVar
 
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.utils.paginated_response import PaginatedResponse
 
 T = TypeVar("T", bound=BaseModel)
 
 
-def paginate_raw_query(
-    session: Session,
+async def paginate_raw_query(
+    session: AsyncSession,
     data_sql: str,
     count_sql: str,
     model: type[T],
@@ -21,8 +21,11 @@ def paginate_raw_query(
     offset = (page - 1) * size
     query_params = {**(params or {}), "limit": size, "offset": offset}
 
-    data_rows = session.execute(text(data_sql), query_params).all()
-    total = session.execute(text(count_sql), params or {}).scalar()
+    result = await session.execute(text(data_sql), query_params)
+    data_rows = result.all()
+
+    count_result = await session.execute(text(count_sql), params or {})
+    total = count_result.scalar() or 0
 
     items = [model(**row._mapping) for row in data_rows]
 

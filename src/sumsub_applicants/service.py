@@ -1,12 +1,12 @@
 from src.app.config import settings
 from datetime import datetime
-import time, hmac, hashlib, httpx
+import time, hmac, hashlib
+import httpx
 
 from typing import Any, Dict, Union, Sequence, List, Optional
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
-
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.core import load_sql
 from src.sumsub_applicants.models import ApplicantCreated, ApplicantReviewed
 from src.logger import logger
@@ -50,12 +50,14 @@ from src.sql.constants.sumsub_applicants_constants import (
 )
 
 
-def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
+async def create_sumsub_applicant(
+    session: AsyncSession, data: ApplicantCreated
+) -> None:
     user_id = get_current_user_id()
     logger.debug(f"Creating applicant with data: {data}")
     try:
         stmt = text(load_sql("sumsub_applicants/create_sumsub_applicant.sql"))
-        session.execute(
+        await session.execute(
             stmt,
             {
                 COL_APPLICANT_ID: data.applicantId,
@@ -76,11 +78,11 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
                 COL_REJECT_LABEL: NOT_APPLICABLE,
             },
         )
-        session.commit()
+        await session.commit()
         logger.info(f"Applicant created successfully: {data.applicantId}")
 
         try:
-            _ = check_sumsub_applicant_steps(session, data.applicantId)
+            _ = await check_sumsub_applicant_steps(session, data.applicantId)
         except Exception:
             logger.exception(
                 "Failed to fetch initial Sumsub steps for applicant_id=%s",
@@ -88,7 +90,9 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
             )
 
         try:
-            sync_sumsub_user_step_statuses_by_applicant_id(session, data.applicantId)
+            await sync_sumsub_user_step_statuses_by_applicant_id(
+                session, data.applicantId
+            )
         except AppError as e:
             logger.error(
                 "CRM steps sync (create) failed for applicant_id=%s: %s",
@@ -102,7 +106,9 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
             )
 
         try:
-            sync_user_sumsub_questionnaire_by_applicant_id(session, data.applicantId)
+            await sync_user_sumsub_questionnaire_by_applicant_id(
+                session, data.applicantId
+            )
         except AppError as e:
             logger.error(
                 "CRM questionnaire sync (create) skipped/failed for applicant_id=%s: %s",
@@ -116,12 +122,14 @@ def create_sumsub_applicant(session: Session, data: ApplicantCreated) -> None:
             )
 
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("Database error during applicant creation")
         raise
 
 
-def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
+async def review_sumsub_applicant(
+    session: AsyncSession, data: ApplicantReviewed
+) -> None:
     logger.debug(f"Reviewing applicant with data: {data}")
     try:
 
@@ -146,8 +154,8 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             for _, col_name in STEP_COLUMN_MAP.items():
                 params[col_name] = result_str if green else None
 
-            session.execute(stmt, params)
-            session.commit()
+            await session.execute(stmt, params)
+            await session.commit()
             logger.info(f"Applicant reviewed successfully: {data.applicantId}")
         else:
             labels = data.reviewResult.get("rejectLabels", [])
@@ -171,22 +179,26 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             for _, col_name in STEP_COLUMN_MAP.items():
                 params[col_name] = result_str if green else None
 
-            session.execute(stmt, params)
-            session.commit()
+            await session.execute(stmt, params)
+            await session.commit()
             logger.info(f"Applicant reviewed successfully: {data.applicantId}")
 
         try:
-            sync_sumsub_user_reject_labels_by_applicant_id(session, data.applicantId)
+            await sync_sumsub_user_reject_labels_by_applicant_id(
+                session, data.applicantId
+            )
         except AppError as e:
             logger.error(f"Failed to sync SumSub reject labels: {e}")
         except Exception:
             logger.exception("Unexpected error during SumSub sync")
 
         try:
-            step_statuses = check_sumsub_applicant_steps(session, data.applicantId)
+            step_statuses = await check_sumsub_applicant_steps(
+                session, data.applicantId
+            )
             # Sync five step statuses on review
             try:
-                sync_sumsub_user_step_statuses_by_applicant_id(
+                await sync_sumsub_user_step_statuses_by_applicant_id(
                     session, data.applicantId
                 )
             except AppError as e:
@@ -206,12 +218,12 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             if (
                 str(questionnaire_status).upper() == "GREEN"
             ) and result_str.upper() == "GREEN":
-                fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
 
             logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
 
             try:
-                sync_user_sumsub_questionnaire_by_applicant_id(
+                await sync_user_sumsub_questionnaire_by_applicant_id(
                     session, data.applicantId
                 )
             except AppError as e:
@@ -232,12 +244,14 @@ def review_sumsub_applicant(session: Session, data: ApplicantReviewed) -> None:
             logger.exception("Unexpected error during SumSub steps sync")
 
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("Database error during applicant review")
         raise
 
 
-def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[str, Any]:
+async def check_sumsub_applicant_steps(
+    session: AsyncSession, applicant_id: str
+) -> Dict[str, Any]:
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
         token = settings.sumsub_app_token
@@ -257,7 +271,9 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
             X_APP_ACCESS_SIG_HDR: sig,
         }
 
-        resp = httpx.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+
         if resp.status_code != 200:
             logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
             raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
@@ -289,8 +305,8 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         for step, col in STEP_COLUMN_MAP.items():
             params[col] = step_values[step]
 
-        session.execute(stmt, params)
-        session.commit()
+        await session.execute(stmt, params)
+        await session.commit()
 
         return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
 
@@ -298,7 +314,7 @@ def check_sumsub_applicant_steps(session: Session, applicant_id: str) -> Dict[st
         logger.exception("HTTP error calling Sumsub")
         raise AppError("Unable to reach Sumsub API", 502)
     except SQLAlchemyError as e:
-        session.rollback()
+        await session.rollback()
         logger.exception("DB error saving Sumsub statuses")
         raise
 
@@ -318,8 +334,8 @@ def concat_reject_labels(labels: Sequence[str]) -> str:
     return ",".join(labels)
 
 
-def create_sumsub_applicant_bulk(
-    session: Session,
+async def create_sumsub_applicant_bulk(
+    session: AsyncSession,
     data: ApplicantCreated,
     rev_res: str,
     reject_labels: str,
@@ -333,7 +349,7 @@ def create_sumsub_applicant_bulk(
         stmt = text(
             load_sql("sumsub_applicants/create_sumsub_applicant_with_reject_labels.sql")
         )
-        session.execute(
+        await session.execute(
             stmt,
             {
                 COL_APPLICANT_ID: data.applicantId,
@@ -355,19 +371,19 @@ def create_sumsub_applicant_bulk(
             },
         )
         if commit:
-            session.commit()
+            await session.commit()
         else:
-            session.flush()
+            await session.flush()
         logger.info(f"Applicant created successfully: {data.applicantId}")
         return data.applicantId
     except SQLAlchemyError:
-        session.rollback()
+        await session.rollback()
         logger.exception("Database error during applicant creation")
         raise
 
 
-def check_sumsub_applicant_steps_bulk(
-    session: Session,
+async def check_sumsub_applicant_steps_bulk(
+    session: AsyncSession,
     applicant_id: str,
     *,
     commit: bool = True,
@@ -391,7 +407,9 @@ def check_sumsub_applicant_steps_bulk(
             X_APP_ACCESS_SIG_HDR: sig,
         }
 
-        resp = httpx.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+
         if resp.status_code != 200:
             logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
             raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
@@ -440,11 +458,11 @@ def check_sumsub_applicant_steps_bulk(
         for step, col in STEP_COLUMN_MAP.items():
             params[col] = step_values[step]
 
-        session.execute(stmt, params)
+        await session.execute(stmt, params)
         if commit:
-            session.commit()
+            await session.commit()
         else:
-            session.flush()
+            await session.flush()
 
         return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
 
@@ -452,6 +470,6 @@ def check_sumsub_applicant_steps_bulk(
         logger.exception("HTTP error calling Sumsub")
         raise AppError("Unable to reach Sumsub API", 502)
     except SQLAlchemyError:
-        session.rollback()
+        await session.rollback()
         logger.exception("DB error saving Sumsub statuses")
         raise

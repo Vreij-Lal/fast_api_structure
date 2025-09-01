@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Union, IO, Iterable
 
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.logger import logger
 from src.database.core import load_sql
@@ -89,9 +89,9 @@ def _assert_valid_csv_stream(fh_text: IO[str]) -> None:
         fh_text.seek(pos0)
 
 
-def _read_existing_applicant_ids(session: Session) -> set[str]:
+async def _read_existing_applicant_ids(session: AsyncSession) -> set[str]:
     stmt = text(load_sql("sumsub_applicants/select_all_sumsub_applicant_ids.sql"))
-    result: Iterable = session.execute(stmt)
+    result = await session.execute(stmt)
     return {row[0] for row in result}
 
 
@@ -132,8 +132,8 @@ def _open_as_text(
     return fh_text, False
 
 
-def import_applicants_from_csv(
-    session: Session,
+async def import_applicants_from_csv(
+    session: AsyncSession,
     csv_file: Union[str, Path, IO[str], IO[bytes]],
 ) -> CSVImportSummary:
 
@@ -144,7 +144,7 @@ def import_applicants_from_csv(
     _assert_valid_csv_stream(fh)
 
     reader = csv.DictReader(fh, delimiter=";")
-    existing_ids = _read_existing_applicant_ids(session)
+    existing_ids = await _read_existing_applicant_ids(session)
     stats = CSVImportSummary(inserted=0, skipped=0, questionnaires=0, errors=0)
 
     to_sync_reject_labels: list[str] = []
@@ -166,7 +166,7 @@ def import_applicants_from_csv(
             continue
 
         try:
-            with session.begin_nested():
+            async with session.begin_nested():
                 external_id = (row.get("externalId") or "").strip()
                 review_result = (row.get("result") or "").strip() or "init"
                 reject_label = _parse_reject_labels(row.get("rejectLabels"))
@@ -185,7 +185,7 @@ def import_applicants_from_csv(
                     createdAtMs=created_at_ms,
                 )
 
-                ext_id = create_sumsub_applicant_bulk(
+                ext_id = await create_sumsub_applicant_bulk(
                     session, created, review_result, reject_label, commit=False
                 )
 
@@ -194,13 +194,15 @@ def import_applicants_from_csv(
 
             to_sync_reject_labels.append(aid)
 
-            statuses = check_sumsub_applicant_steps_bulk(session, ext_id, commit=False)
+            statuses = await check_sumsub_applicant_steps_bulk(
+                session, ext_id, commit=False
+            )
 
             if (
                 str(statuses.get("questionnaire", "")).upper() == "GREEN"
                 and review_result.upper() == "GREEN"
             ):
-                fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
+                await fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
                 stats.questionnaires += 1
 
         except Exception as exc:
@@ -209,9 +211,9 @@ def import_applicants_from_csv(
             continue
 
     try:
-        session.commit()
+        await session.commit()
     except Exception as exc:
-        session.rollback()
+        await session.rollback()
         logger.exception("Final commit failed: %s", exc)
         raise
     finally:
@@ -223,7 +225,7 @@ def import_applicants_from_csv(
 
     try:
         if to_sync_reject_labels:
-            sync_sumsub_user_reject_labels_by_applicant_id_bulk(
+            await sync_sumsub_user_reject_labels_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
@@ -233,7 +235,7 @@ def import_applicants_from_csv(
 
     try:
         if to_sync_reject_labels:
-            sync_sumsub_user_step_statuses_by_applicant_id_bulk(
+            await sync_sumsub_user_step_statuses_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
@@ -243,7 +245,7 @@ def import_applicants_from_csv(
 
     try:
         if to_sync_reject_labels:
-            sync_user_sumsub_questionnaire_by_applicant_id_bulk(
+            await sync_user_sumsub_questionnaire_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
@@ -254,8 +256,8 @@ def import_applicants_from_csv(
     return stats
 
 
-def import_applicants_from_csv_no_dir_check(
-    session: Session,
+async def import_applicants_from_csv_no_dir_check(
+    session: AsyncSession,
     csv_file: Union[str, Path, IO[str], IO[bytes]],
 ) -> CSVImportSummary:
     fh, should_close = _open_as_text(csv_file)
@@ -263,7 +265,7 @@ def import_applicants_from_csv_no_dir_check(
     _assert_valid_csv_stream(fh)
 
     reader = csv.DictReader(fh, delimiter=";")
-    existing_ids = _read_existing_applicant_ids(session)
+    existing_ids = await _read_existing_applicant_ids(session)
     stats = CSVImportSummary(inserted=0, skipped=0, questionnaires=0, errors=0)
 
     to_sync_reject_labels: list[str] = []
@@ -284,7 +286,7 @@ def import_applicants_from_csv_no_dir_check(
             continue
 
         try:
-            with session.begin_nested():
+            async with session.begin_nested():
                 external_id = (row.get("externalId") or "").strip()
                 review_result = (row.get("result") or "").strip() or "init"
                 reject_label = _parse_reject_labels(row.get("rejectLabels"))
@@ -303,7 +305,7 @@ def import_applicants_from_csv_no_dir_check(
                     createdAtMs=created_at_ms,
                 )
 
-                ext_id = create_sumsub_applicant_bulk(
+                ext_id = await create_sumsub_applicant_bulk(
                     session, created, review_result, reject_label, commit=False
                 )
 
@@ -312,13 +314,15 @@ def import_applicants_from_csv_no_dir_check(
 
             to_sync_reject_labels.append(aid)
 
-            statuses = check_sumsub_applicant_steps_bulk(session, ext_id, commit=False)
+            statuses = await check_sumsub_applicant_steps_bulk(
+                session, ext_id, commit=False
+            )
 
             if (
                 str(statuses.get("questionnaire", "")).upper() == "GREEN"
                 and review_result.upper() == "GREEN"
             ):
-                fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
+                await fetch_and_save_sumsub_questionnaire_bulk(ext_id, session)
                 stats.questionnaires += 1
 
         except Exception as exc:
@@ -327,9 +331,9 @@ def import_applicants_from_csv_no_dir_check(
             continue
 
     try:
-        session.commit()
+        await session.commit()
     except Exception as exc:
-        session.rollback()
+        await session.rollback()
         logger.exception("Final commit failed: %s", exc)
         raise
     finally:
@@ -341,7 +345,7 @@ def import_applicants_from_csv_no_dir_check(
 
     try:
         if to_sync_reject_labels:
-            sync_sumsub_user_reject_labels_by_applicant_id_bulk(
+            await sync_sumsub_user_reject_labels_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
@@ -351,7 +355,7 @@ def import_applicants_from_csv_no_dir_check(
 
     try:
         if to_sync_reject_labels:
-            sync_sumsub_user_step_statuses_by_applicant_id_bulk(
+            await sync_sumsub_user_step_statuses_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
@@ -361,7 +365,7 @@ def import_applicants_from_csv_no_dir_check(
 
     try:
         if to_sync_reject_labels:
-            sync_user_sumsub_questionnaire_by_applicant_id_bulk(
+            await sync_user_sumsub_questionnaire_by_applicant_id_bulk(
                 session, to_sync_reject_labels, commit=True
             )
     except AppError as e:
