@@ -56,7 +56,7 @@ async def root():
 @app.get("/healthcheck")
 async def healthcheck():
     logger.info("Healthcheck endpoint hit")
-    return {"message": "I AM ALIVE AND WELL AND ASYNC!"}
+    return {"message": "I AM ALIVE AND WELL AND ASYNC! :)"}
 
 
 schema_name = settings.schema_name

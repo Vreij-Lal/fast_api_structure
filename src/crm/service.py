@@ -122,7 +122,7 @@ async def sync_user_sumsub_questionnaire(
     session: AsyncSession, dto: CrmUserSync
 ) -> str:
     q_pk: int = dto.id
-    logger.debug("Sync attempt for applicants.id=%s", q_pk)
+    logger.debug("Sync attempt for questionnaire.id=%s", q_pk)
 
     try:
         row = (await session.execute(text(SQL_FETCH), {"id": q_pk})).mappings().first()

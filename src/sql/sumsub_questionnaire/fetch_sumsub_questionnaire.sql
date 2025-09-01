@@ -28,9 +28,9 @@ SELECT
   a.review_result,
   a.questionnaire_status
 FROM sumsub_questionnaire AS q
-JOIN sumsub_applicants     AS a
+JOIN sumsub_applicants AS a
   ON a.applicant_id = q.applicant_id
-WHERE a.id = :id
-   AND a.is_active = 1
-   AND q.is_active = 1
+WHERE (q.id = :id OR a.id = :id)
+  AND a.is_active = 1
+  AND q.is_active = 1
 LIMIT 1;
