@@ -17,8 +17,12 @@ from src.crm.service import (
     sync_sumsub_user_reject_labels_by_applicant_id,
     sync_sumsub_user_step_statuses_by_applicant_id,
     sync_user_sumsub_questionnaire_by_applicant_id,
+    sync_applicant_sow_document,
 )
-
+from src.sumsub_applicants_sow_document.service import (
+    download_sumsub_applicant_sow_document,
+)
+from src.crm.models import CrmUserSync
 from src.app.constants import (
     SUMSUB_BASE_URL,
     REQUIRED_DOCS_STATUS_PATH,
@@ -212,7 +216,7 @@ async def review_sumsub_applicant(
                     "Unexpected error during CRM steps sync (review) for applicant_id=%s",
                     data.applicantId,
                 )
-
+            logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
             questionnaire_status = step_statuses.get("questionnaire")
 
             if (
@@ -220,23 +224,67 @@ async def review_sumsub_applicant(
             ) and result_str.upper() == "GREEN":
                 await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
 
-            logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+                try:
+                    await sync_user_sumsub_questionnaire_by_applicant_id(
+                        session, data.applicantId
+                    )
+                except AppError as e:
+                    logger.error(
+                        "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
 
-            try:
-                await sync_user_sumsub_questionnaire_by_applicant_id(
-                    session, data.applicantId
-                )
-            except AppError as e:
-                logger.error(
-                    "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
-                    data.applicantId,
-                    e,
-                )
-            except Exception:
-                logger.exception(
-                    "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
-                    data.applicantId,
-                )
+                try:
+                    await download_sumsub_applicant_sow_document(
+                        data.applicantId, session
+                    )
+                except AppError as e:
+                    logger.error(
+                        "Download for applicant sow document skipped for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error downloading applicant sow document (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
+
+                try:
+
+                    res = await session.execute(
+                        text(
+                            "SELECT id FROM sumsub_questionnaire WHERE applicant_id = :applicant_id"
+                        ),
+                        {"applicant_id": data.applicantId},
+                    )
+                    row = res.first()
+                    if not row:
+                        raise AppError(
+                            f"No questionnaire found for applicant_id={data.applicantId}",
+                            404,
+                        )
+
+                    questionnaire_id = CrmUserSync(id=row.id)
+
+                    await sync_applicant_sow_document(session, questionnaire_id)
+                except AppError as e:
+                    logger.error(
+                        "sow applicant document sync (review) skipped for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during sow applicant document sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
 
         except AppError as e:
             logger.error(f"Failed to sync SumSub steps after review: {e}")

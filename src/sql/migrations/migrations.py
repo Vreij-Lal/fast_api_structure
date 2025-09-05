@@ -101,3 +101,28 @@ ALTER TABLE {questionnaire.TABLE_QUESTIONNAIRE}
 ADD COLUMN {questionnaire.COL_CRM_SYNC}
   TINYINT(1) NOT NULL DEFAULT 0;
 """
+
+import src.sql.constants.sumsub_applicants_constants as applicant
+import src.sql.constants.sumsub_applicants_sow_document_constants as sumsub_applicants_sow_document
+
+sumsub_applicants_sow_document_table = f"""
+CREATE TABLE IF NOT EXISTS `{sumsub_applicants_sow_document.TABLE_SUMSUB_APPLICANTS_SOW_DOCUMENT}` (
+  `{sumsub_applicants_sow_document.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{sumsub_applicants_sow_document.COL_APPLICANT_ID}` CHAR(24) NOT NULL,
+  `{sumsub_applicants_sow_document.COL_DOC_NAME}` TEXT NULL,
+  `{sumsub_applicants_sow_document.COL_DOC_ID}` CHAR(24) NULL,
+  `{sumsub_applicants_sow_document.COL_PATH}` TEXT NULL,
+  `{sumsub_applicants_sow_document.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{sumsub_applicants_sow_document.COL_CREATED_BY}` INT NULL,
+  `{sumsub_applicants_sow_document.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{sumsub_applicants_sow_document.COL_UPDATED_BY}` INT NULL,
+  `{sumsub_applicants_sow_document.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  `{sumsub_applicants_sow_document.COL_CRM_SYNC}` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`{sumsub_applicants_sow_document.COL_ID}`),
+  KEY `idx_applicant_images_applicant_id` (`{sumsub_applicants_sow_document.COL_APPLICANT_ID}`),
+  CONSTRAINT `fk_applicant_images_applicant_id`
+    FOREIGN KEY (`{sumsub_applicants_sow_document.COL_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
