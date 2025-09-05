@@ -2,22 +2,21 @@ import asyncio
 import os
 from pathlib import Path
 from fastapi import FastAPI
-
 from sqlalchemy import text, create_engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import OperationalError, SQLAlchemyError, IntegrityError
 from anyio import to_thread
-
 from src.logger import logger
 from src.middlewares.rate_limiter import RateLimiterMiddleware
 from src.middlewares.sanitization import BlockMaliciousPayloadMiddleware
-
 from src.sumsub_applicants.router import router as sumsub_applicants_router
 from src.users.router import router as users_router
 from src.sumsub_questionnaire.router import router as sumsub_questionnaire_router
 from src.crm.router import router as crm_router
 from src.sumsub_csv_import.router import router as csv_import_router
-
+from src.sumsub_applicants_sow_document.router import (
+    router as sumsub_applicants_sow_document,
+)
 from src.app.config import settings
 from src.app.error_handlers import register_exception_handlers
 from src.sql.migrations.migrations import (
@@ -25,11 +24,12 @@ from src.sql.migrations.migrations import (
     users_table,
     questionnaire_table,
     alter_questionnaire_table_add_crm_sync,
+    sumsub_applicants_sow_document_table,
 )
-
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
-from src.sumsub_csv_import.service import import_applicants_from_csv_no_dir_check
+from src.sumsub_applicants_sow_document.service import run_sumsub_sow_download_then_sync
+from src.sumsub_csv_import.service import run_sumsub_csv_import
 
 os.makedirs("logs", exist_ok=True)
 
@@ -43,6 +43,7 @@ app.include_router(users_router)
 app.include_router(sumsub_questionnaire_router)
 app.include_router(crm_router)
 app.include_router(csv_import_router)
+app.include_router(sumsub_applicants_sow_document)
 
 register_exception_handlers(app)
 
@@ -99,6 +100,7 @@ async def initialize_database():
                 await conn.execute(text(sumsub_applicants_table))
                 await conn.execute(text(users_table))
                 await conn.execute(text(questionnaire_table))
+                await conn.execute(text(sumsub_applicants_sow_document_table))
 
                 try:
                     await conn.execute(text(alter_questionnaire_table_add_crm_sync))
@@ -117,7 +119,7 @@ async def initialize_database():
                 await create_sumsub_user(session)
 
             logger.info("DB ready ✅ Starting API... CSV import will run in background")
-            asyncio.create_task(run_sumsub_csv_import())
+            asyncio.create_task(run_startup_jobs())
 
             return
         except OperationalError as e:
@@ -142,31 +144,9 @@ async def initialize_database():
     raise RuntimeError("Database initialization failed")
 
 
-async def run_sumsub_csv_import() -> None:
-    csv_path = Path(__file__).resolve().parent.parent / "applicants-stats.csv"
-    if not csv_path.exists():
-        logger.warning("CSV file %s not found – skipping import", csv_path)
-        return
-
-    logger.info("Starting Sumsub CSV import from %s", csv_path)
-    async with SessionLocal() as session:
-        try:
-            summary = await import_applicants_from_csv_no_dir_check(session, csv_path)
-            logger.info(
-                "Sumsub CSV import finished ✔ Inserted %s, skipped %s",
-                summary.inserted,
-                summary.skipped,
-            )
-        except Exception as exc:
-            logger.exception("Sumsub CSV import failed: %s", exc)
-
-    try:
-        csv_path.unlink()
-        logger.info("Deleted CSV file %s after import", csv_path)
-    except FileNotFoundError:
-        logger.warning("CSV file %s was already deleted", csv_path)
-    except Exception as exc:
-        logger.exception("Failed to delete CSV file %s: %s", csv_path, exc)
+async def run_startup_jobs() -> None:
+    await run_sumsub_csv_import()
+    await run_sumsub_sow_download_then_sync()
 
 
 @app.on_event("shutdown")

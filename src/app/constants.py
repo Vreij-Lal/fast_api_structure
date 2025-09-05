@@ -1,6 +1,8 @@
 SUMSUB_BASE_URL = "https://api.sumsub.com"
 REQUIRED_DOCS_STATUS_PATH = "/resources/applicants/{applicant_id}/requiredIdDocsStatus"
 SUMSUB_QUESTIONNAIRE_PATH = "/resources/applicants/{applicant_id}/one"
+SUMSUB_IMAGE_DOCUMENT_PATH = "/resources/inspections/{inspectionId}/resources/{imageId}"
+
 X_APP_TOKEN_HDR = "X-App-Token"
 X_APP_ACCESS_TS_HDR = "X-App-Access-Ts"
 X_APP_ACCESS_SIG_HDR = "X-App-Access-Sig"
@@ -13,6 +15,7 @@ SUMSUB = "sumsub"
 
 FX_BACK_OFFICE_REST_API_BASE_URL = "https://portal.damanmarkets.com"
 FX_BACK_OFFICE_SUBMIT_APPLICATION_ENDPOINT = "/rest/applications/new"
+FX_BACK_OFFICE_SUBMIT_DOCUMENT_ENDPOINT = "/rest/documents/new"
 FX_BACK_OFFICE_API_VERSION = "1.0.0"
 FX_BACK_OFFICE_UPDATE_USER_ENDPOINT = "/rest/users/update"
 
@@ -20,3 +23,5 @@ SUPERADMIN_ID = 1
 SUMSUB_ID = 2
 
 NOT_APPLICABLE = "N/A"
+
+CRM_SOURCE_OF_WEALTH_ID = 52

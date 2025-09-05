@@ -9,6 +9,7 @@ services:
       - C:/Users/DMAdmin/daman_audits/.env
     volumes:
       - C:/Users/DMAdmin/daman_audits/fastapi/logs:/app/logs
+      - F:/CRM_documents/sumsub_SOW_document_downloads:/app/sumsub_SOW_document_downloads
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000
     ports:
         - 8000:8000

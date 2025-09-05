@@ -4,6 +4,7 @@ from src.crm.service import (
     sync_user_sumsub_questionnaire,
     sync_sumsub_user_reject_labels,
     sync_sumsub_user_step_statuses,
+    sync_applicant_sow_document,
 )
 from src.utils.response_builder import make_response
 from src.decorators.superadmin_decorator import require_superadmin
@@ -72,4 +73,24 @@ async def sync_user_steps(userId: CrmUserSync, db: AsyncSession = Depends(get_db
     return JSONResponse(
         status_code=201,
         content=make_response({}, 201, "User synced to CRM successfully."),
+    )
+
+
+@router.post(
+    "/syncsowdocument",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_sumsub_applicant_sow_document(
+    userId: CrmUserSync, db: AsyncSession = Depends(get_db)
+):
+    result = await sync_applicant_sow_document(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response({}, 200, "SOW document is already synced to CRM."),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "SOW document synced to CRM successfully."),
     )

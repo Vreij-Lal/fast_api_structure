@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.logger import logger
-from src.database.core import load_sql
+from src.database.core import load_sql, SessionLocal
 from src.sumsub_applicants.models import ApplicantCreated
 from src.sumsub_applicants.service import (
     create_sumsub_applicant_bulk,
@@ -374,3 +374,30 @@ async def import_applicants_from_csv_no_dir_check(
         logger.exception("Unexpected error during bulk CRM questionnaire sync")
 
     return stats
+
+
+async def run_sumsub_csv_import() -> None:
+    csv_path = Path(__file__).resolve().parent.parent / "applicants-stats.csv"
+    if not csv_path.exists():
+        logger.warning("CSV file %s not found – skipping import", csv_path)
+        return
+
+    logger.info("Starting Sumsub CSV import from %s", csv_path)
+    async with SessionLocal() as session:
+        try:
+            summary = await import_applicants_from_csv_no_dir_check(session, csv_path)
+            logger.info(
+                "Sumsub CSV import finished ✔ Inserted %s, skipped %s",
+                summary.inserted,
+                summary.skipped,
+            )
+        except Exception as exc:
+            logger.exception("Sumsub CSV import failed: %s", exc)
+
+    try:
+        csv_path.unlink()
+        logger.info("Deleted CSV file %s after import", csv_path)
+    except FileNotFoundError:
+        logger.warning("CSV file %s was already deleted", csv_path)
+    except Exception as exc:
+        logger.exception("Failed to delete CSV file %s: %s", csv_path, exc)
