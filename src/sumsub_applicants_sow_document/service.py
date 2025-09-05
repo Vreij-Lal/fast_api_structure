@@ -464,6 +464,32 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
     }
 
 
+TRUE_SET = {"true", "t", "yes", "y", "1", "on", "checked"}
+FALSE_SET = {"false", "f", "no", "n", "0", "off", "unchecked"}
+
+
+def _to_bool_for_checkbox(raw: Any) -> bool:
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return raw != 0
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = raw.decode("utf-8", "ignore")
+        except Exception:
+            return int.from_bytes(raw, "big") != 0
+    if isinstance(raw, str):
+        s = raw.strip().lower()
+        if s in TRUE_SET:
+            return True
+        if s in FALSE_SET:
+            return False
+        raise ValueError(f"Unexpected string for boolean: {raw!r}")
+    raise ValueError(f"Unsupported type for boolean conversion: {type(raw).__name__}")
+
+
 async def run_sumsub_sow_sync_batch(
     session: AsyncSession, *, config_id: int = 52
 ) -> Dict[str, int]:
@@ -478,7 +504,7 @@ async def run_sumsub_sow_sync_batch(
     logger.info("SOW sync batch: %d applicants to process.", total)
 
     for r in rows:
-        if r.get("crm_sync"):
+        if _to_bool_for_checkbox(r.get("crm_sync")):
             skipped += 1
             logger.info(
                 "Row %s already synced (crm_sync=1) — skipping.", r.get("doc_row_id")
