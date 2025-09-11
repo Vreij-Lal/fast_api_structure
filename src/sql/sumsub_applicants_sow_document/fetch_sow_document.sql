@@ -9,5 +9,6 @@ SELECT
 FROM fastapi_db.sumsub_applicants_sow_document AS d
 WHERE d.applicant_id = :app_id
   AND d.is_active = 1
+  AND d.doc_id = 52
 ORDER BY IFNULL(d.updated_at, d.created_at) DESC
 LIMIT 1;
