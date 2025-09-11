@@ -628,7 +628,7 @@ SQL_UPDATE_SOW_DOCUMENT = load_sql(
 )
 
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".pdf", ".gif"}
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 40 * 1024 * 1024
 
 TRUE_SET = {"true", "t", "yes", "y", "1", "on", "checked"}
 FALSE_SET = {"false", "f", "no", "n", "0", "off", "unchecked"}
@@ -678,7 +678,7 @@ def _validate_file_for_upload(file_path: str) -> tuple[Path, int, str]:
         raise AppError("Cannot read SOW document size.", 500)
 
     if size > MAX_BYTES:
-        raise AppError("SOW document exceeds 10MB limit.", 400)
+        raise AppError("SOW document exceeds 40MB limit.", 400)
 
     mime = _guess_mime_type(str(p))
     return p, size, mime
@@ -808,8 +808,10 @@ async def sync_applicant_sow_document(session: AsyncSession, dto: CrmUserSync) -
     if not p.is_file():
         raise AppError("SOW document not found on server storage.", 404)
 
-    ext = p.suffix.lower()
-    size = p.stat().st_size
+    _ext, _size, _mime = _validate_file_for_upload(p)
+
+    ext = _ext or p.suffix.lower()
+    size = _size
     doc_name = (doc_row.get("doc_name") or "").strip() or p.name
 
     ext_uid: str = row.get("external_user_id") or ""
