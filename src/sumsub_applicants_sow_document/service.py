@@ -153,6 +153,29 @@ async def download_sumsub_applicant_sow_document(
             f"Sumsub returned {resp.status_code}", resp.status_code, safe_to_show=True
         )
 
+    content_len_hdr = resp.headers.get("Content-Length")
+    try:
+        if content_len_hdr is not None and int(content_len_hdr) > MAX_BYTES:
+            logger.warning(
+                "SOW too large per Content-Length for applicant_id=%s: %s bytes (max %d)",
+                applicant_id,
+                content_len_hdr,
+                MAX_BYTES,
+            )
+            raise AppError("SOW document exceeds 40MB limit.", 400)
+    except ValueError:
+        pass
+
+    payload: bytes = resp.content or b""
+    if len(payload) > MAX_BYTES:
+        logger.warning(
+            "SOW too large by payload size for applicant_id=%s: %d bytes (max %d)",
+            applicant_id,
+            len(payload),
+            MAX_BYTES,
+        )
+        raise AppError("SOW document exceeds 40MB limit.", 400)
+
     payload: bytes = resp.content or b""
     content_type: str = resp.headers.get("Content-Type", "")
     ext = guess_extension(content_type, payload)
@@ -213,7 +236,7 @@ from src.app.constants import (
 
 
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".pdf", ".gif"}
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 40 * 1024 * 1024
 
 SYSTEM_USER_ID = 1
 
@@ -240,7 +263,7 @@ def _validate_local_file_for_upload(p: Path) -> tuple[str, int, str]:
         raise AppError("Cannot read SOW document size.", 500)
 
     if size > MAX_BYTES:
-        raise AppError("SOW document exceeds 10MB limit.", 400)
+        raise AppError("SOW document exceeds 40MB limit.", 400)
 
     import mimetypes
 
@@ -397,6 +420,31 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
                 resp.status_code,
                 aid,
                 resp.text,
+            )
+            continue
+
+        content_len_hdr = resp.headers.get("Content-Length")
+        try:
+            if content_len_hdr is not None and int(content_len_hdr) > MAX_BYTES:
+                skipped += 1
+                logger.warning(
+                    "SOW too large per Content-Length for applicant_id=%s: %s bytes (max %d) — skipping.",
+                    aid,
+                    content_len_hdr,
+                    MAX_BYTES,
+                )
+                continue
+        except ValueError:
+            pass
+
+        payload: bytes = resp.content or b""
+        if len(payload) > MAX_BYTES:
+            skipped += 1
+            logger.warning(
+                "SOW too large by payload size for applicant_id=%s: %d bytes (max %d) — skipping.",
+                aid,
+                len(payload),
+                MAX_BYTES,
             )
             continue
 
