@@ -767,6 +767,10 @@ async def sync_applicant_sow_document(session: AsyncSession, dto: CrmUserSync) -
         raise AppError("Database error.", 500)
 
     if not row:
+        logger.info(
+            "No row: id=%s matched q.id/a.id with both is_active=1 and a.applicant_id=q.applicant_id",
+            q_pk,
+        )
         raise AppError("No Sumsub questionnaire for this user.", 404)
 
     if (
