@@ -7,11 +7,13 @@ from src.sumsub_applicants.models import (
     ApplicantCreated,
     ApplicantReviewed,
     SumsubStatusRequest,
+    SumsubApplicantInspectionIdUpdateRequest,
 )
 from src.sumsub_applicants.service import (
     create_sumsub_applicant,
     review_sumsub_applicant,
     check_sumsub_applicant_steps,
+    update_sumsub_applicant_inspection_id,
 )
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
@@ -64,4 +66,23 @@ async def api_get_sumsub_status(
     return JSONResponse(
         status_code=200,
         content=make_response(result, 200, "Sumsub statuses fetched successfully."),
+    )
+
+
+@router.post(
+    "/update-sumsub-applicant-inspection-id",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_update_sumsub_applicant_inspection_id(
+    data: SumsubApplicantInspectionIdUpdateRequest, db: AsyncSession = Depends(get_db)
+):
+    inspection_id = await update_sumsub_applicant_inspection_id(db, data.applicant_id)
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            {"inspectionId": inspection_id},
+            200,
+            "Inspection ID fetched from Sumsub and saved successfully.",
+        ),
     )
