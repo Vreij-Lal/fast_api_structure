@@ -414,7 +414,9 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
             skipped += 1
             logger.info("No proof_sow_url for applicant_id=%s — skipping.", aid)
             continue
-        async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]:
+
+
+async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]:
     applicants = await _get_applicants_needing_sow_download(session)
 
     total = len(applicants)
@@ -452,18 +454,22 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
 
         try:
             res = await session.execute(
-                text("""
+                text(
+                    """
                     SELECT inspection_id
                     FROM sumsub_applicants
                     WHERE applicant_id = :aid
                     LIMIT 1
-                """),
+                """
+                ),
                 {"aid": aid},
             )
             row = res.first()
         except SQLAlchemyError:
             failed += 1
-            logger.exception("DB error while fetching inspection_id (applicant_id=%s)", aid)
+            logger.exception(
+                "DB error while fetching inspection_id (applicant_id=%s)", aid
+            )
             continue
 
         if not row or row[0] is None:
