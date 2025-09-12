@@ -22,7 +22,7 @@ from src.app.constants import (
     X_APP_ACCESS_TS_HDR,
     X_APP_ACCESS_SIG_HDR,
     SUMSUB_TIMEOUT,
-    SUMSUB_QUESTIONNAIRE_PATH,
+    SUMSUB_APPLICANT_RESOURCES_PATH,
 )
 
 
@@ -86,7 +86,7 @@ async def create_questionnaire(session: AsyncSession, data):
 
 
 async def fetch_sumsub_applicant(applicant_id: str) -> dict:
-    path = SUMSUB_QUESTIONNAIRE_PATH.format(applicant_id=applicant_id)
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
     url = f"{SUMSUB_BASE_URL}{path}"
 
     token = settings.sumsub_app_token
