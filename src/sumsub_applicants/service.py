@@ -31,6 +31,7 @@ from src.app.constants import (
     X_APP_ACCESS_SIG_HDR,
     SUMSUB_TIMEOUT,
     NOT_APPLICABLE,
+    SUMSUB_APPLICANT_RESOURCES_PATH,
 )
 
 from src.app.mappings import STEP_COLUMN_MAP
@@ -520,4 +521,83 @@ async def check_sumsub_applicant_steps_bulk(
     except SQLAlchemyError:
         await session.rollback()
         logger.exception("DB error saving Sumsub statuses")
+        raise
+
+
+async def update_sumsub_applicant_inspection_id(
+    session: AsyncSession, applicant_id: str
+) -> str:
+    logger.info("Refreshing inspectionId for applicant_id=%s", applicant_id)
+    token = settings.sumsub_app_token
+    secret = settings.sumsub_secret
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
+    url = f"{SUMSUB_BASE_URL}{path}"
+
+    ts = str(int(time.time()))
+    sig = hmac.new(
+        secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+    ).hexdigest()
+
+    headers = {
+        X_APP_TOKEN_HDR: token,
+        X_APP_ACCESS_TS_HDR: ts,
+        X_APP_ACCESS_SIG_HDR: sig,
+        "accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.RequestError:
+        logger.exception("HTTP error calling Sumsub for applicant_id=%s", applicant_id)
+        raise AppError("Unable to reach Sumsub API", 502)
+
+    if resp.status_code != 200:
+        logger.error(
+            "Sumsub Get Applicant Data error %s for applicant_id=%s: %s",
+            resp.status_code,
+            applicant_id,
+            resp.text,
+        )
+        raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
+
+    try:
+        payload = resp.json()
+    except Exception:
+        logger.exception(
+            "Invalid JSON from Sumsub Get Applicant Data for applicant_id=%s",
+            applicant_id,
+        )
+        raise AppError("Invalid response from Sumsub", 502)
+
+    inspection_id = payload.get("inspectionId")
+    if not inspection_id:
+        logger.warning(
+            "No inspectionId in Sumsub response for applicant_id=%s", applicant_id
+        )
+        raise AppError("No inspectionId found for applicant", 404)
+
+    try:
+        stmt = text(
+            load_sql("sumsub_applicants/update_sumsub_applicant_inspection_id.sql")
+        )
+        await session.execute(
+            stmt,
+            {
+                COL_APPLICANT_ID: applicant_id,
+                COL_INSPECTION_ID: inspection_id,
+                COL_UPDATED_AT: datetime.now(),
+                COL_UPDATED_BY: get_current_user_id(),
+            },
+        )
+        await session.commit()
+        logger.info(
+            "inspectionId=%s saved for applicant_id=%s", inspection_id, applicant_id
+        )
+        return inspection_id
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception(
+            "DB error saving inspectionId for applicant_id=%s", applicant_id
+        )
         raise

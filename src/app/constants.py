@@ -1,6 +1,6 @@
 SUMSUB_BASE_URL = "https://api.sumsub.com"
 REQUIRED_DOCS_STATUS_PATH = "/resources/applicants/{applicant_id}/requiredIdDocsStatus"
-SUMSUB_QUESTIONNAIRE_PATH = "/resources/applicants/{applicant_id}/one"
+SUMSUB_APPLICANT_RESOURCES_PATH = "/resources/applicants/{applicant_id}/one"
 SUMSUB_IMAGE_DOCUMENT_PATH = "/resources/inspections/{inspectionId}/resources/{imageId}"
 
 X_APP_TOKEN_HDR = "X-App-Token"

@@ -55,3 +55,7 @@ class ApplicantReviewed(BaseModel):
 
 class SumsubStatusRequest(BaseModel):
     applicant_id: str
+
+
+class SumsubApplicantInspectionIdUpdateRequest(BaseModel):
+    applicant_id: str
