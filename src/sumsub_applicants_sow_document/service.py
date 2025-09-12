@@ -119,8 +119,33 @@ async def download_sumsub_applicant_sow_document(
         )
         return None
 
+    try:
+        res = await session.execute(
+            text(
+                """
+                SELECT inspection_id
+                FROM sumsub_applicants
+                WHERE applicant_id = :aid
+                LIMIT 1
+            """
+            ),
+            {"aid": aid},
+        )
+        applicant_row = res.first()  # Row or None
+    except SQLAlchemyError:
+        logger.exception("DB error while fetching inspection_id (applicant_id=%s)", aid)
+        raise AppError("Database error.", 500)
+
+    if not applicant_row or applicant_row[0] is None:
+        logger.info(
+            "No inspection_id found for applicant_id=%s; skipping SOW download.", aid
+        )
+        return None
+
+    inspection_id = applicant_row[0]
+
     path = SUMSUB_IMAGE_DOCUMENT_PATH.format(
-        inspectionId=applicant_id, imageId=proof_sow_url
+        inspectionId=inspection_id, imageId=proof_sow_url
     )
     url = f"{SUMSUB_BASE_URL}{path}"
 
@@ -389,8 +414,67 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
             skipped += 1
             logger.info("No proof_sow_url for applicant_id=%s — skipping.", aid)
             continue
+        async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]:
+    applicants = await _get_applicants_needing_sow_download(session)
+
+    total = len(applicants)
+    downloaded = 0
+    skipped = 0
+    failed = 0
+
+    os.makedirs(_IMAGE_SAVE_DIR, exist_ok=True)
+    logger.info("SOW download batch: %d applicants to process.", total)
+
+    for aid in applicants:
+        try:
+            exists = await session.execute(
+                text(
+                    "SELECT id FROM sumsub_applicants_sow_document "
+                    "WHERE applicant_id = :aid AND doc_id = :doc_id LIMIT 1"
+                ),
+                {"aid": aid, "doc_id": CRM_SOURCE_OF_WEALTH_ID},
+            )
+            if exists.first():
+                skipped += 1
+                logger.info("SOW already present for applicant_id=%s — skipping.", aid)
+                continue
+        except SQLAlchemyError:
+            failed += 1
+            logger.exception("DB exists-check failed for applicant_id=%s", aid)
+            continue
+
+        q_row = await _get_questionnaire_row(session, aid)
+        proof_sow_url = q_row.get("proof_sow_url") if q_row else None
+        if not proof_sow_url:
+            skipped += 1
+            logger.info("No proof_sow_url for applicant_id=%s — skipping.", aid)
+            continue
+
+        try:
+            res = await session.execute(
+                text("""
+                    SELECT inspection_id
+                    FROM sumsub_applicants
+                    WHERE applicant_id = :aid
+                    LIMIT 1
+                """),
+                {"aid": aid},
+            )
+            row = res.first()
+        except SQLAlchemyError:
+            failed += 1
+            logger.exception("DB error while fetching inspection_id (applicant_id=%s)", aid)
+            continue
+
+        if not row or row[0] is None:
+            skipped += 1
+            logger.info("No inspection_id for applicant_id=%s — skipping.", aid)
+            continue
+
+        inspection_id = row[0]
+
         path = SUMSUB_IMAGE_DOCUMENT_PATH.format(
-            inspectionId=aid, imageId=proof_sow_url
+            inspectionId=inspection_id, imageId=proof_sow_url
         )
         url = f"{SUMSUB_BASE_URL}{path}"
 
