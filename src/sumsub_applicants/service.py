@@ -159,9 +159,41 @@ async def review_sumsub_applicant(
             for _, col_name in STEP_COLUMN_MAP.items():
                 params[col_name] = result_str if green else None
 
-            await session.execute(stmt, params)
+            # await session.execute(stmt, params)
+            # await session.commit()
+            # logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+
+            # CRM TO DAMAN2025
+            result = await session.execute(stmt, params)
+            if getattr(result, "rowcount", 0) == 0:
+                from types import SimpleNamespace
+
+                created_like = SimpleNamespace(
+                    applicantId=data.applicantId,
+                    externalUserId=getattr(data, "externalUserId", None),
+                    clientId=getattr(data, "clientId", None),
+                    sandboxMode=getattr(data, "sandboxMode", None),
+                    inspectionId=getattr(data, "inspectionId", None),
+                    correlationId=getattr(data, "correlationId", None),
+                    levelName=getattr(data, "levelName", None),
+                    type=data.type,
+                    created_at=data.created_at,
+                    reviewStatus=data.reviewStatus,
+                )
+                await create_sumsub_applicant_from_crm_to_daman2025(
+                    session,
+                    created_like,
+                    rev_res="GREEN",
+                    reject_labels=NOT_APPLICABLE,
+                    commit=False,
+                )
             await session.commit()
-            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+            logger.info(
+                "Applicant upserted successfully: %s (updated=%s)",
+                data.applicantId,
+                getattr(result, "rowcount", 0),
+            )
+            # CRM TO DAMAN2025
         else:
             labels = data.reviewResult.get("rejectLabels", [])
             reject_labels_str = concat_reject_labels(labels)
@@ -184,9 +216,41 @@ async def review_sumsub_applicant(
             for _, col_name in STEP_COLUMN_MAP.items():
                 params[col_name] = result_str if green else None
 
-            await session.execute(stmt, params)
+            # await session.execute(stmt, params)
+            # await session.commit()
+            # logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+
+            # CRM TO DAMAN2025
+            result = await session.execute(stmt, params)
+            if getattr(result, "rowcount", 0) == 0:
+                from types import SimpleNamespace
+
+                created_like = SimpleNamespace(
+                    applicantId=data.applicantId,
+                    externalUserId=getattr(data, "externalUserId", None),
+                    clientId=getattr(data, "clientId", None),
+                    sandboxMode=getattr(data, "sandboxMode", None),
+                    inspectionId=getattr(data, "inspectionId", None),
+                    correlationId=getattr(data, "correlationId", None),
+                    levelName=getattr(data, "levelName", None),
+                    type=data.type,
+                    created_at=data.created_at,
+                    reviewStatus=data.reviewStatus,
+                )
+                await create_sumsub_applicant_from_crm_to_daman2025(
+                    session,
+                    created_like,
+                    rev_res="RED",
+                    reject_labels=reject_labels_str,
+                    commit=False,
+                )
             await session.commit()
-            logger.info(f"Applicant reviewed successfully: {data.applicantId}")
+            logger.info(
+                "Applicant upserted successfully: %s (updated=%s)",
+                data.applicantId,
+                getattr(result, "rowcount", 0),
+            )
+            # CRM TO DAMAN2025
 
         try:
             await sync_sumsub_user_reject_labels_by_applicant_id(
@@ -600,4 +664,52 @@ async def update_sumsub_applicant_inspection_id(
         logger.exception(
             "DB error saving inspectionId for applicant_id=%s", applicant_id
         )
+        raise
+
+
+async def create_sumsub_applicant_from_crm_to_daman2025(
+    session: AsyncSession,
+    data: ApplicantCreated,
+    rev_res: str,
+    reject_labels: str,
+    *,
+    commit: bool = True,
+) -> str:
+
+    user_id = 2
+    logger.debug(f"Creating applicant with data: {data}")
+    try:
+        stmt = text(
+            load_sql("sumsub_applicants/create_sumsub_applicant_with_reject_labels.sql")
+        )
+        await session.execute(
+            stmt,
+            {
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EXTERNAL_USER_ID: data.externalUserId,
+                COL_CLIENT_ID: data.clientId,
+                COL_SANDBOX_MODE: data.sandboxMode,
+                COL_INSPECTION_ID: data.inspectionId,
+                COL_CORRELATION_ID: data.correlationId,
+                COL_LEVEL_NAME: data.levelName,
+                COL_EVENT_TYPE: data.type,
+                COL_CREATED_AT: data.created_at,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: rev_res,
+                COL_CREATED_BY: user_id,
+                COL_UPDATED_AT: data.created_at,
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
+                COL_REJECT_LABEL: reject_labels,
+            },
+        )
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
+        logger.info(f"Applicant created successfully: {data.applicantId}")
+        return data.applicantId
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception("Database error during applicant creation")
         raise
