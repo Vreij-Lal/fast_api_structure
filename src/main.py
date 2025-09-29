@@ -14,6 +14,9 @@ from src.users.router import router as users_router
 from src.sumsub_questionnaire.router import router as sumsub_questionnaire_router
 from src.crm.router import router as crm_router
 from src.sumsub_csv_import.router import router as csv_import_router
+from src.sumsub_applicants_sow_level_document.router import (
+    router as sow_level_document_router,
+)
 from src.sumsub_applicants_sow_document.router import (
     router as sumsub_applicants_sow_document,
 )
@@ -25,6 +28,9 @@ from src.sql.migrations.migrations import (
     questionnaire_table,
     alter_questionnaire_table_add_crm_sync,
     sumsub_applicants_sow_document_table,
+    sow_level_applicants_table,
+    sumsub_applicants_sow_level_document_table,
+    sumsub_sow_level_questionnaire_table,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -44,6 +50,7 @@ app.include_router(sumsub_questionnaire_router)
 app.include_router(crm_router)
 app.include_router(csv_import_router)
 app.include_router(sumsub_applicants_sow_document)
+app.include_router(sow_level_document_router)
 
 register_exception_handlers(app)
 
@@ -101,6 +108,9 @@ async def initialize_database():
                 await conn.execute(text(users_table))
                 await conn.execute(text(questionnaire_table))
                 await conn.execute(text(sumsub_applicants_sow_document_table))
+                await conn.execute(text(sow_level_applicants_table))
+                await conn.execute(text(sumsub_applicants_sow_level_document_table))
+                await conn.execute(text(sumsub_sow_level_questionnaire_table))
 
                 try:
                     await conn.execute(text(alter_questionnaire_table_add_crm_sync))

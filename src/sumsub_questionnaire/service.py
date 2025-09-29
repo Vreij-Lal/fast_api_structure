@@ -10,7 +10,10 @@ from src.app.config import settings
 from src.utils.exceptions import AppError
 from src.database.core import load_sql
 import src.sql.constants.sumsub_questionnaire_constants as questionnaire
-from src.sumsub_questionnaire.models import QuestionnaireCreate
+from src.sumsub_questionnaire.models import (
+    QuestionnaireCreate,
+    SowLevelQuestionnaireCreate,
+)
 from src.app.mappings import map_sumsub_to_questionnaire
 from pydantic import ValidationError
 import logging
@@ -24,6 +27,10 @@ from src.app.constants import (
     SUMSUB_TIMEOUT,
     SUMSUB_APPLICANT_RESOURCES_PATH,
 )
+
+import src.sql.constants.sumsub_sow_level_questionnaire_constants as sowq
+from typing import Dict, Any, Optional
+import json
 
 
 async def create_questionnaire(session: AsyncSession, data):
@@ -203,3 +210,169 @@ async def fetch_and_save_sumsub_questionnaire_bulk(
     except Exception as e:
         logger.error(f"Failed to save questionnaire for {applicant_id}: {str(e)}")
         raise
+
+
+async def fetch_and_save_sumsub_sow_level_questionnaire(
+    applicant_id: str, session: AsyncSession
+):
+    sumsub_data = await _fetch_sumsub_applicant(applicant_id)
+    if not sumsub_data:
+        raise AppError("SumSub returned empty data", 400)
+
+    mapped = map_sumsub_to_sow_level_questionnaire(sumsub_data)
+
+    try:
+        model = SowLevelQuestionnaireCreate(**mapped)
+    except ValidationError as ve:
+        raise AppError(f"Validation failed: {ve}", 400)
+
+    await create_sow_level_questionnaire(session, model)
+    return mapped
+
+
+async def _fetch_sumsub_applicant(applicant_id: str) -> dict:
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
+    url = f"{SUMSUB_BASE_URL}{path}"
+
+    token = settings.sumsub_app_token
+    secret = settings.sumsub_secret
+    ts = str(int(time.time()))
+    sig = hmac.new(
+        secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+    ).hexdigest()
+
+    headers = {
+        X_APP_TOKEN_HDR: token,
+        X_APP_ACCESS_TS_HDR: ts,
+        X_APP_ACCESS_SIG_HDR: sig,
+    }
+
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+
+    if resp.status_code != 200:
+        raise AppError(
+            f"Sumsub returned {resp.status_code}: {resp.text}", resp.status_code
+        )
+    return resp.json()
+
+
+def map_sumsub_to_sow_level_questionnaire(data: dict) -> Dict[str, Any]:
+    q = None
+    for item in data.get("questionnaires") or []:
+        if (item.get("id") or "").strip() == "sourceOfFundWealthDe":
+            q = item
+            break
+    sections = (q or {}).get("sections", {}) or {}
+
+    def obj(sec: str, key: str) -> dict:
+        return ((sections.get(sec) or {}).get("items") or {}).get(key) or {}
+
+    def val(sec: str, key: str, default=None):
+        return obj(sec, key).get("value", default)
+
+    def join_values(sec: str, key: str) -> Optional[str]:
+        vs = obj(sec, key).get("values")
+        if isinstance(vs, list) and vs:
+            return ", ".join(map(str, vs))
+        return None
+
+    source_of_funds = join_values("sectionASourceOfFund", "pleaseDescribeFullyB")
+    sow_details = val("sectionBSourceOfWealth", "pleaseProvideDetails")
+    sectionb_preferred_currency = val("sectionBSourceOfWealth", "selectPreferredCurre")
+    total_net_worth_usd = val("sectionBSourceOfWealth", "totalNetWorthInUsd")
+    breakdown_employment_earnings = join_values(
+        "breakdownOfWealth", "employmentEarnings"
+    )
+    breakdown_preferred_currency = val("breakdownOfWealth", "selectPreferredCurrency")
+    breakdown_employment_earn_t7li2 = val("breakdownOfWealth", "employmentEarn_t7li2")
+    breakdown_investment_portfolio = val("breakdownOfWealth", "investmentPortfolioV")
+    breakdown_business_ventures = val("breakdownOfWealth", "businessVentures")
+    breakdown_real_estate_holdings = val("breakdownOfWealth", "realEstateHoldings")
+    breakdown_other = val("breakdownOfWealth", "otherPleaseSpecify")
+
+    occupation = val(
+        "sectionForIncomeSavingsProfessionalActivity", "occupationprofession"
+    )
+    salary = val("sectionForIncomeSavingsProfessionalActivity", "salaryPerAnnum")
+    employer = val("sectionForIncomeSavingsProfessionalActivity", "nameOfTheEmployer")
+
+    attached_document = None
+    vs = obj("sectionForIncomeSavingsProfessionalActivity", "attachDocument").get(
+        "values"
+    )
+    if isinstance(vs, list) and vs:
+        attached_document = ", ".join(map(str, vs))
+
+    decl_raw = val("sectionDocumentaryEvidenceDeclaration", "declaration")
+    declaration: Optional[int]
+    if decl_raw is not None:
+        s = str(decl_raw).lower()
+        declaration = 1 if s == "true" else 0 if s == "false" else None
+    else:
+        declaration = None
+
+    return {
+        sowq.COL_APPLICANT_ID: data.get("id"),
+        sowq.COL_SOURCE_OF_FUNDS: source_of_funds,
+        sowq.COL_SOW_DETAILS: sow_details,
+        sowq.COL_SECTIONB_PREFERRED_CURRENCY: sectionb_preferred_currency,
+        sowq.COL_TOTAL_NET_WORTH_USD: total_net_worth_usd,
+        sowq.COL_BREAKDOWN_EMPLOYMENT_EARNINGS: breakdown_employment_earnings,
+        sowq.COL_BREAKDOWN_PREFERRED_CURRENCY: breakdown_preferred_currency,
+        sowq.COL_BREAKDOWN_EMPLOYMENT_EARN_T7LI2: breakdown_employment_earn_t7li2,
+        sowq.COL_BREAKDOWN_INVESTMENT_PORTFOLIO: breakdown_investment_portfolio,
+        sowq.COL_BREAKDOWN_BUSINESS_VENTURES: breakdown_business_ventures,
+        sowq.COL_BREAKDOWN_REAL_ESTATE_HOLDINGS: breakdown_real_estate_holdings,
+        sowq.COL_BREAKDOWN_OTHER: breakdown_other,
+        sowq.COL_OCCUPATION_PROFESSION: occupation,
+        sowq.COL_SALARY_PER_ANNUM: salary,
+        sowq.COL_EMPLOYER_NAME: employer,
+        sowq.COL_ATTACHED_DOCUMENT: attached_document,
+        sowq.COL_DECLARATION: declaration,
+    }
+
+
+async def create_sow_level_questionnaire(
+    session: AsyncSession, data: SowLevelQuestionnaireCreate
+):
+    now = datetime.now()
+    user_id = get_current_user_id()
+
+    params = {
+        sowq.COL_APPLICANT_ID: data.applicant_id,
+        sowq.COL_SOURCE_OF_FUNDS: data.source_of_funds,
+        sowq.COL_SOW_DETAILS: data.sow_details,
+        sowq.COL_SECTIONB_PREFERRED_CURRENCY: data.sectionb_preferred_currency,
+        sowq.COL_TOTAL_NET_WORTH_USD: data.total_net_worth_usd,
+        sowq.COL_BREAKDOWN_EMPLOYMENT_EARNINGS: data.breakdown_employment_earnings,
+        sowq.COL_BREAKDOWN_PREFERRED_CURRENCY: data.breakdown_preferred_currency,
+        sowq.COL_BREAKDOWN_EMPLOYMENT_EARN_T7LI2: data.breakdown_employment_earn_t7li2,
+        sowq.COL_BREAKDOWN_INVESTMENT_PORTFOLIO: data.breakdown_investment_portfolio,
+        sowq.COL_BREAKDOWN_BUSINESS_VENTURES: data.breakdown_business_ventures,
+        sowq.COL_BREAKDOWN_REAL_ESTATE_HOLDINGS: data.breakdown_real_estate_holdings,
+        sowq.COL_BREAKDOWN_OTHER: data.breakdown_other,
+        sowq.COL_OCCUPATION_PROFESSION: data.occupation_profession,
+        sowq.COL_SALARY_PER_ANNUM: data.salary_per_annum,
+        sowq.COL_EMPLOYER_NAME: data.employer_name,
+        sowq.COL_ATTACHED_DOCUMENT: data.attached_document,
+        sowq.COL_DECLARATION: data.declaration,
+        sowq.COL_CREATED_AT: now,
+        sowq.COL_CREATED_BY: user_id,
+        sowq.COL_IS_ACTIVE: 1,
+        sowq.COL_UPDATED_AT: datetime.now(),
+        sowq.COL_UPDATED_BY: user_id,
+    }
+
+    try:
+        stmt = text(
+            load_sql(
+                "sumsub_sow_level_questionnaire/insert_sumsub_sow_level_questionnaire.sql"
+            )
+        )
+        await session.execute(stmt, params)
+        await session.commit()
+        return True
+    except Exception as e:
+        await session.rollback()
+        raise AppError(f"DB error: {str(e)}", 500)

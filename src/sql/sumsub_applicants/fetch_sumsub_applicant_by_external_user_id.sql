@@ -1,0 +1,1 @@
+SELECT * FROM sumsub_applicants AS a WHERE a.external_user_id = :external_user_id;
