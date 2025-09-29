@@ -2,6 +2,7 @@ SUMSUB_BASE_URL = "https://api.sumsub.com"
 REQUIRED_DOCS_STATUS_PATH = "/resources/applicants/{applicant_id}/requiredIdDocsStatus"
 SUMSUB_APPLICANT_RESOURCES_PATH = "/resources/applicants/{applicant_id}/one"
 SUMSUB_IMAGE_DOCUMENT_PATH = "/resources/inspections/{inspectionId}/resources/{imageId}"
+SUMSUB_CHANGE_LEVEL_PATH = "/resources/applicants/{applicantId}/moveToLevel"
 
 X_APP_TOKEN_HDR = "X-App-Token"
 X_APP_ACCESS_TS_HDR = "X-App-Access-Ts"
@@ -25,3 +26,6 @@ SUMSUB_ID = 2
 NOT_APPLICABLE = "N/A"
 
 CRM_SOURCE_OF_WEALTH_ID = 52
+CRM_SOW_LEVEL_DOC_ID = 54
+
+SUMSUB_SOW_LEVELNAME = "SOWv2"

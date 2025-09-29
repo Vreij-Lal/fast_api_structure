@@ -5,6 +5,8 @@ from src.crm.service import (
     sync_sumsub_user_reject_labels,
     sync_sumsub_user_step_statuses,
     sync_applicant_sow_document,
+    sync_user_sumsub_sow_level_questionnaire,
+    sync_sow_level_document_by_id,
 )
 from src.utils.response_builder import make_response
 from src.decorators.superadmin_decorator import require_superadmin
@@ -93,4 +95,52 @@ async def sync_sumsub_applicant_sow_document(
     return JSONResponse(
         status_code=201,
         content=make_response({}, 201, "SOW document synced to CRM successfully."),
+    )
+
+
+@router.post(
+    "/syncsowlevelquestionnaire",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_sow_level_questionnaire(
+    userId: CrmUserSync, db: AsyncSession = Depends(get_db)
+):
+    result = await sync_user_sumsub_sow_level_questionnaire(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response(
+                {}, 200, "SOW-Level questionnaire is already synced to CRM."
+            ),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response(
+            {}, 201, "SOW-Level questionnaire synced to CRM successfully."
+        ),
+    )
+
+
+@router.post(
+    "/syncsowleveldocuments",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_sow_level_document(
+    docId: CrmUserSync, db: AsyncSession = Depends(get_db)
+):
+    result = await sync_sow_level_document_by_id(db, docId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response(
+                {}, 200, "SOW-Level document is already synced to CRM."
+            ),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response(
+            {}, 201, "SOW-Level document synced to CRM successfully."
+        ),
     )

@@ -20,6 +20,8 @@ from src.app.constants import (
     NOT_APPLICABLE,
     FX_BACK_OFFICE_UPDATE_USER_ENDPOINT,
     FX_BACK_OFFICE_SUBMIT_DOCUMENT_ENDPOINT,
+    CRM_SOW_LEVEL_DOC_ID,
+    SUMSUB_TIMEOUT,
 )
 
 from src.sql.constants.sumsub_applicants_constants import (
@@ -778,6 +780,528 @@ async def sync_applicant_sow_document(session: AsyncSession, dto: CrmUserSync) -
         or str(row.get("questionnaire_status", "")).lower() != "green"
     ):
         raise AppError("User is not fully verified in Sumsub.", 400)
+
+    app_id = row["questionnaire_applicant_id"]
+
+    try:
+        doc_row = (
+            (await session.execute(text(SQL_FETCH_SOW_DOCUMENT), {"app_id": app_id}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not doc_row:
+        raise AppError("No Sumsub SOW document for this user.", 404)
+
+    if _to_bool_for_checkbox(doc_row.get("crm_sync")):
+        return "already"
+
+    if not _to_bool_for_checkbox(doc_row.get("is_active")):
+        raise AppError("SOW document is not active.", 400)
+
+    path = (doc_row.get("path") or "").strip()
+    if not path:
+        raise AppError("SOW document path is missing.", 400)
+
+    p = Path(path)
+    if not p.is_file():
+        raise AppError("SOW document not found on server storage.", 404)
+
+    _ext, _size, _mime = _validate_file_for_upload(p)
+
+    ext = _ext or p.suffix.lower()
+    size = _size
+    doc_name = (doc_row.get("doc_name") or "").strip() or p.name
+
+    ext_uid: str = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    logger.debug(
+        "SOW ready to upload -> user=%s app_id=%s file=%s (%s, %d bytes)",
+        crm_user_int,
+        app_id,
+        p.name,
+        ext,
+        size,
+    )
+
+    await post_to_crm_sow_doc_file(
+        user_id=crm_user_int,
+        config_id=52,
+        file_path=str(p),
+        doc_name=doc_name,
+    )
+    try:
+        await session.execute(text(SQL_UPDATE_SOW_DOCUMENT), {"id": doc_row["id"]})
+        await session.commit()
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception("DB update error")
+        raise AppError("Database error.", 500)
+
+    logger.info("User %s SOW document synced to CRM", q_pk)
+    return "new"
+
+
+SQL_FETCH_SOW_LEVEL_Q = load_sql(
+    "sumsub_sow_level_questionnaire/fetch_sumsub_sow_level_questionnaire.sql"
+)
+SQL_UPDATE_SOW_LEVEL_Q = load_sql(
+    "sumsub_sow_level_questionnaire/mark_sumsub_sow_level_questionnaire_synced.sql"
+)
+
+
+def _to_bool_for_answer_checkbox_sow(raw: Any) -> bool:
+    return _to_bool_for_answer_checkbox(raw)  # reuse your helper
+
+
+async def post_to_crm_sow_level_questionnaire(body: dict[str, Any]) -> None:
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        response = await client.post(
+            CRM_URL,
+            params={"version": FX_BACK_OFFICE_API_VERSION},
+            headers={"Authorization": f"Bearer {CRM_TOKEN}"},
+            json=body,
+        )
+
+    if response.status_code not in (200, 201):
+        logger.error(
+            "CRM responded %s – raw body below\n%s",
+            response.status_code,
+            response.text,
+        )
+        raise AppError(
+            f"CRM sync rejected. Raw body: {response.text}",
+            502,
+            safe_to_show=True,
+        )
+
+
+async def sync_user_sumsub_sow_level_questionnaire(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    q_pk: int = dto.id
+    # Fetch the row
+    try:
+        row = (
+            (await session.execute(text(SQL_FETCH_SOW_LEVEL_Q), {"id": q_pk}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        # log and re-raise
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No SOW-Level questionnaire for this user.", 404)
+
+    try:
+        if _to_bool_for_answer_checkbox_sow(row.get("crm_sync")):
+            return "already"
+    except ValueError:
+        raise AppError("Internal boolean parse error (crm_sync).", 500)
+
+    answers: List[Dict[str, Any]] = [
+        answer("source_of_funds", row.get("source_of_funds")),
+        answer("sow_details", row.get("sow_details")),
+        answer("sectionb_preferred_currency", row.get("sectionb_preferred_currency")),
+        answer("total_net_worth_usd", row.get("total_net_worth_usd")),
+        answer(
+            "breakdown_employment_earnings", row.get("breakdown_employment_earnings")
+        ),
+        answer("breakdown_preferred_currency", row.get("breakdown_preferred_currency")),
+        answer(
+            "breakdown_employment_earn_t7li2",
+            row.get("breakdown_employment_earn_t7li2"),
+        ),
+        answer(
+            "breakdown_investment_portfolio", row.get("breakdown_investment_portfolio")
+        ),
+        answer("breakdown_business_ventures", row.get("breakdown_business_ventures")),
+        answer(
+            "breakdown_real_estate_holdings", row.get("breakdown_real_estate_holdings")
+        ),
+        answer("breakdown_other", row.get("breakdown_other")),
+        answer("occupation_profession", row.get("occupation_profession")),
+        answer("salary_per_annum", row.get("salary_per_annum")),
+        answer("employer_name", row.get("employer_name")),
+        answer("attached_document", row.get("attached_document")),
+        answer("declaration", row.get("declaration"), chk=True),
+    ]
+
+    ext_uid: str = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "configId": 53,
+        "sections": [{"title": "Sumsub SOW-Level Questionnaire", "answers": answers}],
+    }
+    await post_to_crm_sow_level_questionnaire(body)
+
+    # Mark questionnaire as synced
+    try:
+        await session.execute(
+            text(SQL_UPDATE_SOW_LEVEL_Q), {"id": row["questionnaire_id"]}
+        )
+        await session.commit()
+    except SQLAlchemyError:
+        await session.rollback()
+        raise AppError("Database error.", 500)
+
+    return "new"
+
+
+import base64
+from pathlib import Path
+from typing import Optional
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.logger import logger
+from src.app.constants import FX_BACK_OFFICE_API_VERSION
+from src.utils.exceptions import AppError
+from src.app.config import settings
+import httpx
+
+
+async def post_to_crm_sow_doc_file(
+    *,
+    user_id: int,
+    config_id: int,
+    file_path: str,
+    doc_name: Optional[str] = None,
+) -> None:
+    p, _size, mime = _validate_file_for_upload(file_path)
+    filename = (doc_name or p.name).strip() or p.name
+
+    try:
+        raw = p.read_bytes()
+    except OSError as exc:
+        logger.error("Failed reading SOW file %s: %s", p, exc)
+        raise AppError("Cannot read SOW document bytes.", 500)
+
+    b64 = base64.b64encode(raw).decode("ascii")
+    logger.debug(
+        "SOW upload: file=%s mime=%s size=%d b64_len=%d",
+        filename,
+        mime,
+        len(raw),
+        len(b64),
+    )
+
+    headers = {
+        "Authorization": f"Bearer {CRM_TOKEN}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    params = {"version": FX_BACK_OFFICE_API_VERSION}
+    url = CRM_URL_DOCS
+
+    body = {
+        "user": int(user_id),
+        "config": int(config_id),
+        "status": "approved",
+        "description": f"SOW: {filename}",
+        "isUploadedByClient": True,
+        "data": {
+            "file": {
+                "value": {
+                    "name": filename,
+                    "file": b64,
+                }
+            },
+            "upload": {"value": True},
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+        try:
+            resp = await client.post(url, params=params, headers=headers, json=body)
+        except httpx.HTTPError as exc:
+            logger.error("CRM SOW upload transport error: %s", exc)
+            raise AppError("CRM sync error (transport).", 502, safe_to_show=True)
+
+    if resp.status_code in (200, 201):
+        logger.info("SOW document uploaded successfully to CRM")
+        return
+
+    logger.error(
+        "CRM responded %s for %s – body:\n%s", resp.status_code, url, resp.text
+    )
+
+    raise AppError(
+        f"CRM sync rejected. Raw body: {resp.text}",
+        502,
+        safe_to_show=True,
+    )
+
+
+SQL_FETCH_SOW_LEVEL_DOCUMENT_BY_ID = load_sql(
+    "sumsub_applicants_sow_level_document/fetch_sow_level_document_by_id.sql"
+)
+
+SQL_UPDATE_SOW_LEVEL_DOCUMENT = load_sql(
+    "sumsub_applicants_sow_level_document/mark_sow_level_document_synced.sql"
+)
+
+import re
+from pathlib import Path
+
+
+async def sync_sow_level_document_by_id(session: AsyncSession, dto: CrmUserSync) -> str:
+    doc_pk: int = dto.id
+    logger.debug("Sync attempt for SOW-level document.id=%s", doc_pk)
+
+    try:
+        doc_row = (
+            (
+                await session.execute(
+                    text(SQL_FETCH_SOW_LEVEL_DOCUMENT_BY_ID), {"id": doc_pk}
+                )
+            )
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not doc_row:
+        raise AppError("No SOW-level document found for this ID.", 404)
+
+    try:
+        if _to_bool_for_checkbox(doc_row.get("crm_sync")):
+            return "already"
+    except ValueError:
+        raise AppError("Internal boolean parse error (crm_sync).", 500)
+
+    applicant_id = doc_row["applicant_id"]
+
+    try:
+        applicant_row = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT external_user_id, review_result, questionnaire_status "
+                        "FROM sumsub_applicants WHERE applicant_id = :aid AND is_active = 1"
+                    ),
+                    {"aid": applicant_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Error fetching applicant")
+        raise AppError("DB error", 500)
+
+    if not applicant_row:
+        raise AppError("Applicant not found", 404)
+
+    ext_uid = applicant_row["external_user_id"]
+    try:
+        crm_user_id = int(ext_uid.split(":")[-1])
+    except Exception:
+        logger.error("Invalid external_user_id=%s", ext_uid)
+        raise AppError("Invalid external_user_id", 500)
+
+    path_field = (doc_row.get("path") or "").strip()
+    if not path_field:
+        raise AppError("SOW-level document path is missing.", 400)
+
+    doc_name = (doc_row.get("doc_name") or "").strip()
+
+    normalized = re.sub(r"\s*\bor\b\s*", ",", path_field, flags=re.IGNORECASE)
+    normalized = normalized.replace("\r\n", ",").replace("\n", ",")
+    tokens = [t.strip(" \"'") for t in normalized.split(",") if t.strip(" \"'")]
+
+    seen = set()
+    paths = []
+    for t in tokens:
+        if not t.startswith("/"):
+            t = str(Path("/app/sow_level_document_downloads") / t)
+        if t not in seen:
+            seen.add(t)
+            paths.append(t)
+
+    if not paths:
+        raise AppError("No valid file paths parsed from 'path' field.", 400)
+
+    for p in paths:
+        full_path = Path(p)
+        if not full_path.is_absolute():
+            full_path = Path("/app/sow_level_document_downloads") / full_path
+
+        await post_to_crm_sow_doc_file(
+            user_id=crm_user_id,
+            config_id=CRM_SOW_LEVEL_DOC_ID,
+            file_path=str(full_path),
+            doc_name=doc_name,
+        )
+
+    try:
+        await session.execute(text(SQL_UPDATE_SOW_LEVEL_DOCUMENT), {"id": doc_pk})
+        await session.commit()
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception("DB update error")
+        raise AppError("Database error.", 500)
+
+    logger.info(
+        "SOW-level document %s synced to CRM for applicant_id=%s", doc_pk, applicant_id
+    )
+    return "new"
+
+
+async def sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk(
+    session: AsyncSession, applicant_id: str
+) -> str:
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400)
+
+    try:
+        row = (
+            (
+                await session.execute(
+                    text(SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID),
+                    {"applicant_id": aid},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error resolving applicant_id=%s", aid)
+        raise AppError("Database error.", 500)
+
+    if not row or not row.get("id"):
+        raise AppError("No Sumsub applicant found for this user.", 404)
+
+    dto = CrmUserSync(id=int(row["id"]))
+    logger.debug("Questionnaire sync via PK id=%s (applicant_id=%s)", dto.id, aid)
+    return await sync_user_sumsub_questionnaire_for_high_risk(session, dto)
+
+
+async def sync_user_sumsub_questionnaire_for_high_risk(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    q_pk: int = dto.id
+    logger.debug("Sync attempt for questionnaire.id=%s", q_pk)
+
+    try:
+        row = (await session.execute(text(SQL_FETCH), {"id": q_pk})).mappings().first()
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No Sumsub questionnaire for this user.", 404)
+
+    try:
+        if _to_bool_for_checkbox(row.get("crm_sync")):
+            return "already"
+    except ValueError as e:
+        logger.exception("crm_sync parse error for questionnaire.id=%s: %s", q_pk, e)
+        raise AppError("Internal boolean parse error (crm_sync).", 500)
+
+    answers: List[Dict[str, Any]] = [
+        answer("residential_address", row.get("residential_address")),
+        answer("politically_exposed_person", row.get("pep_status"), chk=True),
+        answer("employment_status", row.get("employment_status")),
+        answer("industry", row.get("industry")),
+        answer("gross_annual_income", row.get("gross_annual_income")),
+        answer("net_asset_value", row.get("net_asset_value")),
+        answer("expected_investment", row.get("expected_investment")),
+        answer("source_of_wealth", row.get("source_of_wealth")),
+        answer("proof_of_source_of_wealth", row.get("proof_sow_url")),
+        answer(
+            "sufficient_knowledge_and_experience_in_FX_and_CFDs",
+            row.get("fx_knowledge"),
+            chk=True,
+        ),
+        answer("assets_over_1.1_million", row.get("net_assets_over_1_1m"), chk=True),
+        answer(
+            "approved_or_acredited_by_financial_authority",
+            row.get("accredited"),
+            chk=True,
+        ),
+        answer(
+            "employee_at_financial_institution",
+            row.get("employee_of_licensed_body"),
+            chk=True,
+        ),
+        answer(
+            "classified_as_profesional_investor",
+            row.get("classified_professional"),
+            chk=True,
+        ),
+        answer(
+            "classified_as_ordinary_client", row.get("classified_ordinary"), chk=True
+        ),
+        answer("us_resident_or_citizen", row.get("us_taxpayer"), chk=True),
+        answer("tin", row.get("us_tin")),
+        answer("tax_residency", row.get("other_country_tax"), chk=True),
+        answer("country_of_tax_residency", row.get("country_of_tax_residency")),
+        answer("other_country_tax_number", row.get("other_country_tax_number")),
+        answer("account_currency", row.get("account_currency")),
+        answer("client_declaration", row.get("client_declaration_agree"), chk=True),
+    ]
+
+    ext_uid: str = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "configId": 50,
+        "sections": [{"title": "Sumsub Questionnaire", "answers": answers}],
+    }
+    await post_to_crm_questionnaire(body)
+
+    try:
+        await session.execute(text(SQL_UPDATE), {"id": row["questionnaire_id"]})
+        await session.commit()
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception("DB update error")
+        raise AppError("Database error.", 500)
+
+    logger.info("User %s synced to CRM", q_pk)
+    return "new"
+
+
+async def sync_applicant_sow_document_for_high_risk(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    q_pk: int = dto.id
+    logger.debug("Sync attempt for SOW document questionnaire.id=%s", q_pk)
+
+    try:
+        row = (await session.execute(text(SQL_FETCH), {"id": q_pk})).mappings().first()
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        logger.info(
+            "No row: id=%s matched q.id/a.id with both is_active=1 and a.applicant_id=q.applicant_id",
+            q_pk,
+        )
+        raise AppError("No Sumsub questionnaire for this user.", 404)
 
     app_id = row["questionnaire_applicant_id"]
 

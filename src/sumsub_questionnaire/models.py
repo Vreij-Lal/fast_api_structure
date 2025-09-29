@@ -35,3 +35,33 @@ class QuestionnaireCreate(BaseModel):
 
 class QuestionnaireFetchRequest(BaseModel):
     applicant_id: str
+
+
+class SowLevelQuestionnaireCreate(BaseModel):
+    applicant_id: str
+
+    # Section A
+    source_of_funds: Optional[str] = None
+
+    # Section B
+    sow_details: Optional[str] = None
+    sectionb_preferred_currency: Optional[str] = None
+    total_net_worth_usd: Optional[str] = None
+
+    # Breakdown of wealth
+    breakdown_employment_earnings: Optional[str] = None
+    breakdown_preferred_currency: Optional[str] = None
+    breakdown_employment_earn_t7li2: Optional[str] = None
+    breakdown_investment_portfolio: Optional[str] = None
+    breakdown_business_ventures: Optional[str] = None
+    breakdown_real_estate_holdings: Optional[str] = None
+    breakdown_other: Optional[str] = None
+
+    # Source of wealth doc
+    occupation_profession: Optional[str] = None
+    salary_per_annum: Optional[str] = None
+    employer_name: Optional[str] = None
+    attached_document: Optional[str] = None
+
+    # Section C
+    declaration: Optional[int] = None  # 1 or 0

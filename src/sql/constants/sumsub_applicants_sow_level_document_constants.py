@@ -1,0 +1,13 @@
+TABLE_SUMSUB_APPLICANTS_SOW_LEVEL_DOCUMENT = "sumsub_applicants_sow_level_document"
+
+COL_ID = "id"
+COL_APPLICANT_ID = "applicant_id"
+COL_DOC_NAME = "doc_name"
+COL_DOC_ID = "doc_id"
+COL_PATH = "path"
+COL_CREATED_AT = "created_at"
+COL_CREATED_BY = "created_by"
+COL_UPDATED_AT = "updated_at"
+COL_UPDATED_BY = "updated_by"
+COL_IS_ACTIVE = "is_active"
+COL_CRM_SYNC = "crm_sync"

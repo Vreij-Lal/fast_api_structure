@@ -126,3 +126,99 @@ CREATE TABLE IF NOT EXISTS `{sumsub_applicants_sow_document.TABLE_SUMSUB_APPLICA
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
+
+import src.sql.constants.sow_level_sumsub_applicants_constants as sow_level_sumsub_applicants
+
+sow_level_applicants_table = f"""
+CREATE TABLE IF NOT EXISTS `{sow_level_sumsub_applicants.TABLE_SOW_LEVEL_APPLICANTS}` (
+  `{sow_level_sumsub_applicants.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{sow_level_sumsub_applicants.COL_DAMAN_2025_APPLICANT_ID}` CHAR(24) NOT NULL,
+  `{sow_level_sumsub_applicants.COL_IS_ONGOING}` TINYINT(1) NOT NULL DEFAULT 0,
+  `{sow_level_sumsub_applicants.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{sow_level_sumsub_applicants.COL_CREATED_BY}` INT NULL,
+  `{sow_level_sumsub_applicants.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{sow_level_sumsub_applicants.COL_UPDATED_BY}` INT NULL,
+  `{sow_level_sumsub_applicants.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`{sow_level_sumsub_applicants.COL_ID}`),
+  UNIQUE KEY `uq_sow_level_applicants_applicant_id` (`{sow_level_sumsub_applicants.COL_DAMAN_2025_APPLICANT_ID}`),
+  CONSTRAINT `fk_sow_level_applicant`
+    FOREIGN KEY (`{sow_level_sumsub_applicants.COL_DAMAN_2025_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}` (`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
+import src.sql.constants.sumsub_applicants_constants as applicant
+import src.sql.constants.sumsub_applicants_sow_level_document_constants as sow_level_doc
+
+sumsub_applicants_sow_level_document_table = f"""
+CREATE TABLE IF NOT EXISTS `{sow_level_doc.TABLE_SUMSUB_APPLICANTS_SOW_LEVEL_DOCUMENT}` (
+  `{sow_level_doc.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{sow_level_doc.COL_APPLICANT_ID}` CHAR(24) NOT NULL,
+  `{sow_level_doc.COL_DOC_NAME}` TEXT NULL,
+  `{sow_level_doc.COL_DOC_ID}` CHAR(24) NULL,
+  `{sow_level_doc.COL_PATH}` TEXT NULL,
+  `{sow_level_doc.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{sow_level_doc.COL_CREATED_BY}` INT NULL,
+  `{sow_level_doc.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{sow_level_doc.COL_UPDATED_BY}` INT NULL,
+  `{sow_level_doc.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  `{sow_level_doc.COL_CRM_SYNC}` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`{sow_level_doc.COL_ID}`),
+  KEY `idx_sow_level_images_applicant_id` (`{sow_level_doc.COL_APPLICANT_ID}`),
+  CONSTRAINT `fk_sow_level_images_applicant_id`
+    FOREIGN KEY (`{sow_level_doc.COL_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
+
+import src.sql.constants.sumsub_sow_level_questionnaire_constants as sow_level_q
+import src.sql.constants.sumsub_applicants_constants as applicant
+
+sumsub_sow_level_questionnaire_table = f"""
+CREATE TABLE IF NOT EXISTS `{sow_level_q.TABLE_SUMSUB_SOW_LEVEL_QUESTIONNAIRE}` (
+  `{sow_level_q.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{sow_level_q.COL_APPLICANT_ID}` CHAR(24) NOT NULL,
+
+  /* Section A */
+  `{sow_level_q.COL_SOURCE_OF_FUNDS}` TEXT NULL,
+
+  /* Section B */
+  `{sow_level_q.COL_SOW_DETAILS}` TEXT NULL,
+  `{sow_level_q.COL_SECTIONB_PREFERRED_CURRENCY}` VARCHAR(16) NULL,
+  `{sow_level_q.COL_TOTAL_NET_WORTH_USD}` TEXT NULL,
+
+  /* Breakdown of wealth */
+  `{sow_level_q.COL_BREAKDOWN_EMPLOYMENT_EARNINGS}` TEXT NULL,
+  `{sow_level_q.COL_BREAKDOWN_PREFERRED_CURRENCY}` VARCHAR(16) NULL,
+  `{sow_level_q.COL_BREAKDOWN_EMPLOYMENT_EARN_T7LI2}` TEXT NULL,
+  `{sow_level_q.COL_BREAKDOWN_INVESTMENT_PORTFOLIO}` TEXT NULL,
+  `{sow_level_q.COL_BREAKDOWN_BUSINESS_VENTURES}` TEXT NULL,
+  `{sow_level_q.COL_BREAKDOWN_REAL_ESTATE_HOLDINGS}` TEXT NULL,
+  `{sow_level_q.COL_BREAKDOWN_OTHER}` TEXT NULL,
+
+  /* Source of wealth doc */
+  `{sow_level_q.COL_OCCUPATION_PROFESSION}` TEXT NULL,
+  `{sow_level_q.COL_SALARY_PER_ANNUM}` TEXT NULL,
+  `{sow_level_q.COL_EMPLOYER_NAME}` TEXT NULL,
+  `{sow_level_q.COL_ATTACHED_DOCUMENT}` TEXT NULL,
+
+  /* Section C */
+  `{sow_level_q.COL_DECLARATION}` TINYINT(1) NULL,
+
+  /* Audit */
+  `{sow_level_q.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{sow_level_q.COL_CREATED_BY}` INT NULL,
+  `{sow_level_q.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{sow_level_q.COL_UPDATED_BY}` INT NULL,
+  `{sow_level_q.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  `{sow_level_q.COL_CRM_SYNC}` TINYINT(1) NOT NULL DEFAULT 0,
+
+  PRIMARY KEY (`{sow_level_q.COL_ID}`),
+  UNIQUE KEY `uq_sow_level_questionnaire_applicant_id` (`{sow_level_q.COL_APPLICANT_ID}`),
+  CONSTRAINT `fk_sow_level_questionnaire_applicant_id`
+    FOREIGN KEY (`{sow_level_q.COL_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
