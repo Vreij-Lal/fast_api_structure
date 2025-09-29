@@ -8,19 +8,33 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.core import load_sql
-from src.sumsub_applicants.models import ApplicantCreated, ApplicantReviewed
+from src.sumsub_applicants.models import (
+    ApplicantCreated,
+    ApplicantReviewed,
+    ApplicantTagsChanged,
+)
 from src.logger import logger
 from src.utils.exceptions import AppError
 from src.app.context import get_current_user_id
-from src.sumsub_questionnaire.service import fetch_and_save_sumsub_questionnaire
+from src.sumsub_questionnaire.service import (
+    fetch_and_save_sumsub_questionnaire,
+    fetch_and_save_sumsub_sow_level_questionnaire,
+)
 from src.crm.service import (
     sync_sumsub_user_reject_labels_by_applicant_id,
     sync_sumsub_user_step_statuses_by_applicant_id,
     sync_user_sumsub_questionnaire_by_applicant_id,
     sync_applicant_sow_document,
+    sync_user_sumsub_sow_level_questionnaire,
+    sync_sow_level_document_by_id,
+    sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk,
+    sync_applicant_sow_document_for_high_risk,
 )
 from src.sumsub_applicants_sow_document.service import (
     download_sumsub_applicant_sow_document,
+)
+from src.sumsub_applicants_sow_level_document.service import (
+    download_sow_level_documents,
 )
 from src.crm.models import CrmUserSync
 from src.app.constants import (
@@ -32,6 +46,8 @@ from src.app.constants import (
     SUMSUB_TIMEOUT,
     NOT_APPLICABLE,
     SUMSUB_APPLICANT_RESOURCES_PATH,
+    SUMSUB_SOW_LEVELNAME,
+    SUMSUB_CHANGE_LEVEL_PATH,
 )
 
 from src.app.mappings import STEP_COLUMN_MAP
@@ -135,6 +151,125 @@ async def create_sumsub_applicant(
 async def review_sumsub_applicant(
     session: AsyncSession, data: ApplicantReviewed
 ) -> None:
+
+    if data.levelName == SUMSUB_SOW_LEVELNAME:
+        if not is_review_answer_green(data.reviewResult):
+            return
+
+        sumsub_applicant = await session.execute(
+            text("SELECT id FROM sumsub_applicants WHERE applicant_id = :applicant_id"),
+            {"applicant_id": data.applicantId},
+        )
+        sumsub_applicant_id = sumsub_applicant.first()
+        if not sumsub_applicant_id:
+            raise AppError(
+                f"No sumsub applicant found applicant_id={data.applicantId}",
+                404,
+            )
+
+        from urllib.parse import urlencode
+
+        token = settings.sumsub_app_token
+        secret = settings.sumsub_secret
+        path = SUMSUB_CHANGE_LEVEL_PATH.format(applicantId=data.applicantId)
+        qs = urlencode({"name": "Daman2025"})
+        request_target = f"{path}?{qs}"
+        url = f"{SUMSUB_BASE_URL}{request_target}"
+
+        ts = str(int(time.time()))
+        sig_base = ts + "POST" + request_target
+        sig = hmac.new(secret.encode(), sig_base.encode(), hashlib.sha256).hexdigest()
+
+        headers = {
+            X_APP_TOKEN_HDR: token,
+            X_APP_ACCESS_TS_HDR: ts,
+            X_APP_ACCESS_SIG_HDR: sig,
+            "accept": "application/json",
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+                resp = await client.post(url, headers=headers)
+        except httpx.RequestError:
+            logger.exception(
+                "review_sumsub_applicant: HTTP error moveToLevel for %s",
+                data.applicantId,
+            )
+            return
+
+        if resp.status_code != 200:
+            logger.error(
+                "review_sumsub_applicant: moveToLevel failed %s for %s: %s",
+                resp.status_code,
+                data.applicantId,
+                resp.text,
+            )
+            return
+
+        logger.info(
+            "review_sumsub_applicant: moved applicant_id=%s back to Daman2025 (Sumsub level)",
+            data.applicantId,
+        )
+
+        user_id = get_current_user_id()
+        now = datetime.now()
+        sow_stmt = text(load_sql("sow_level_applicants/insert_sow_level_applicant.sql"))
+        await session.execute(
+            sow_stmt,
+            {
+                "daman_2025_applicant_id": data.applicantId,
+                "is_ongoing": False,
+                "created_at": now,
+                "created_by": user_id,
+                "updated_at": now,
+                "updated_by": user_id,
+                "is_active": True,
+            },
+        )
+        await session.commit()
+        logger.info(
+            "applicant_tag_changed: sow_level_applicants upserted (ongoing=false) for %s",
+            data.applicantId,
+        )
+
+        await fetch_and_save_sumsub_sow_level_questionnaire(data.applicantId, session)
+
+        ress = await session.execute(
+            text(
+                "SELECT id FROM sumsub_sow_level_questionnaire WHERE applicant_id = :applicant_id"
+            ),
+            {"applicant_id": data.applicantId},
+        )
+        roww = ress.first()
+        if not roww:
+            logger.info(
+                f"sumsub_sow_level_questionnaire not found for applicant_id: {data.applicantId}"
+            )
+
+        idd = CrmUserSync(id=roww.id)
+
+        await sync_user_sumsub_sow_level_questionnaire(session, idd)
+
+        await download_sow_level_documents(data.applicantId, session)
+
+        ressz = await session.execute(
+            text(
+                "SELECT id FROM sumsub_applicants_sow_level_document WHERE applicant_id = :applicant_id"
+            ),
+            {"applicant_id": data.applicantId},
+        )
+        rowwz = ressz.first()
+        if not rowwz:
+            logger.info(
+                f"sumsub_applicants_sow_level_document not found for applicant_id {data.applicantId}"
+            )
+
+        iddz = CrmUserSync(id=rowwz.id)
+
+        await sync_sow_level_document_by_id(session, iddz)
+
+        return
+
     logger.debug(f"Reviewing applicant with data: {data}")
     try:
 
@@ -713,3 +848,221 @@ async def create_sumsub_applicant_from_crm_to_daman2025(
         await session.rollback()
         logger.exception("Database error during applicant creation")
         raise
+
+
+async def applicant_tag_changed(
+    session: AsyncSession, data: ApplicantTagsChanged
+) -> None:
+    applicant_id = getattr(data, "applicantId", None)
+    if not applicant_id:
+        logger.error("applicant_tag_changed: missing applicantId in payload: %s", data)
+        return
+
+    token = settings.sumsub_app_token
+    secret = settings.sumsub_secret
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
+    url = f"{SUMSUB_BASE_URL}{path}"
+
+    ts = str(int(time.time()))
+    sig = hmac.new(
+        secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+    ).hexdigest()
+    headers = {
+        X_APP_TOKEN_HDR: token,
+        X_APP_ACCESS_TS_HDR: ts,
+        X_APP_ACCESS_SIG_HDR: sig,
+        "accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.RequestError:
+        logger.exception(
+            "applicant_tag_changed: HTTP error calling Sumsub for %s", applicant_id
+        )
+        return
+
+    if resp.status_code != 200:
+        logger.error(
+            "applicant_tag_changed: Sumsub error %s for %s: %s",
+            resp.status_code,
+            applicant_id,
+            resp.text,
+        )
+        return
+
+    try:
+        payload = resp.json()
+    except Exception:
+        logger.exception(
+            "applicant_tag_changed: invalid JSON from Sumsub for %s", applicant_id
+        )
+        return
+
+    tags = payload.get("tags", []) if isinstance(payload.get("tags"), list) else []
+    is_high_risk = any(str(t).strip().lower() == "high risk" for t in tags)
+    logger.info(
+        "applicant_tag_changed: applicant_id=%s tags=%s high_risk=%s",
+        applicant_id,
+        tags,
+        is_high_risk,
+    )
+    if not is_high_risk:
+        return
+
+    try:
+        user_id = get_current_user_id()
+        now = datetime.now()
+
+        params = {
+            COL_APPLICANT_ID: applicant_id,
+            COL_EVENT_TYPE: data.type,
+            COL_REVIEW_STATUS: getattr(data, "reviewStatus", None),
+            COL_REVIEW_RESULT: "ON HOLD / SOW",
+            COL_CREATED_AT: getattr(data, "created_at", now),
+            COL_UPDATED_AT: now,
+            COL_UPDATED_BY: user_id,
+            COL_REJECT_LABEL: "N/A",
+            COL_IS_ACTIVE: True,
+        }
+
+        for _, col_name in STEP_COLUMN_MAP.items():
+            params[col_name] = None
+
+        for key in (
+            "PHONE_VERIFICATION",
+            "QUESTIONNAIRE",
+            "IDENTITY",
+            "PROOF_OF_RESIDENCE",
+        ):
+            col = STEP_COLUMN_MAP.get(key)
+            if col:
+                params[col] = "GREEN"
+            else:
+                logger.warning("STEP_COLUMN_MAP missing expected key: %s", key)
+
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
+        await session.execute(stmt, params)
+        await session.commit()
+        logger.info(
+            "applicant_tag_changed: %s -> review_result='ON HOLD / SOW', "
+            "PHONE_VERIFICATION/QUESTIONNAIRE/IDENTITY/PROOF_OF_RESIDENCE='GREEN', reject_labels='GREEN'",
+            applicant_id,
+        )
+
+        sow_stmt = text(load_sql("sow_level_applicants/insert_sow_level_applicant.sql"))
+        await session.execute(
+            sow_stmt,
+            {
+                "daman_2025_applicant_id": applicant_id,
+                "is_ongoing": True,
+                "created_at": now,
+                "created_by": user_id,
+                "updated_at": now,
+                "updated_by": user_id,
+                "is_active": True,
+            },
+        )
+        await session.commit()
+        logger.info(
+            "applicant_tag_changed: sow_level_applicants upserted (ongoing=false) for %s",
+            applicant_id,
+        )
+
+        await fetch_and_save_sumsub_questionnaire(applicant_id, session)
+
+        try:
+            await sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk(
+                session, applicant_id
+            )
+        except AppError as e:
+            logger.error(
+                "CRM questionnaire sync (tag_changed) skipped/failed for applicant_id=%s: %s",
+                applicant_id,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error during CRM questionnaire sync (tag_changed) for applicant_id=%s",
+                applicant_id,
+            )
+
+        try:
+            await download_sumsub_applicant_sow_document(applicant_id, session)
+        except AppError as e:
+            logger.error(
+                "Download SOW document (tag_changed) skipped for applicant_id=%s: %s",
+                applicant_id,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error downloading SOW document (tag_changed) for applicant_id=%s",
+                applicant_id,
+            )
+
+        try:
+            res = await session.execute(
+                text(
+                    "SELECT id FROM sumsub_questionnaire WHERE applicant_id = :applicant_id"
+                ),
+                {"applicant_id": applicant_id},
+            )
+            row = res.first()
+            if not row:
+                raise AppError(
+                    f"No questionnaire found for applicant_id={applicant_id}", 404
+                )
+
+            questionnaire_id = CrmUserSync(id=row.id)
+            await sync_applicant_sow_document_for_high_risk(session, questionnaire_id)
+
+        except AppError as e:
+            logger.error(
+                "SOW applicant document sync (tag_changed) skipped for applicant_id=%s: %s",
+                applicant_id,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error during SOW applicant document sync (tag_changed) for applicant_id=%s",
+                applicant_id,
+            )
+
+        try:
+            await sync_sumsub_user_reject_labels_by_applicant_id(session, applicant_id)
+        except AppError as e:
+            logger.error(
+                "applicant_tag_changed: CRM reject-label sync failed for %s: %s",
+                applicant_id,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "applicant_tag_changed: unexpected error syncing reject labels for %s",
+                applicant_id,
+            )
+
+        try:
+            await sync_sumsub_user_step_statuses_by_applicant_id(session, applicant_id)
+        except AppError as e:
+            logger.error(
+                "applicant_tag_changed: CRM steps sync failed for %s: %s",
+                applicant_id,
+                e,
+            )
+        except Exception:
+            logger.exception(
+                "applicant_tag_changed: unexpected error during steps sync for %s",
+                applicant_id,
+            )
+
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception(
+            "applicant_tag_changed: DB error updating applicant %s", applicant_id
+        )
+        return
+
+    return

@@ -8,12 +8,14 @@ from src.sumsub_applicants.models import (
     ApplicantReviewed,
     SumsubStatusRequest,
     SumsubApplicantInspectionIdUpdateRequest,
+    ApplicantTagsChanged,
 )
 from src.sumsub_applicants.service import (
     create_sumsub_applicant,
     review_sumsub_applicant,
     check_sumsub_applicant_steps,
     update_sumsub_applicant_inspection_id,
+    applicant_tag_changed,
 )
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
@@ -48,6 +50,22 @@ async def api_review_applicant(
     db: AsyncSession = Depends(get_db),
 ):
     await review_sumsub_applicant(db, data)
+    return JSONResponse(
+        status_code=200,
+        content=make_response(None, 200, "Applicant reviewed successfully."),
+    )
+
+
+@router.post(
+    "/tag-changed",
+    response_model=GenericResponse[None],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_applicant_tag_changed(
+    data: ApplicantTagsChanged,
+    db: AsyncSession = Depends(get_db),
+):
+    await applicant_tag_changed(db, data)
     return JSONResponse(
         status_code=200,
         content=make_response(None, 200, "Applicant reviewed successfully."),

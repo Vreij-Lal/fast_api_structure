@@ -33,32 +33,38 @@ class BlockMaliciousPayloadMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request = Request(scope, receive=receive)
+        body_bytes = b""
+        more_body = True
+
+        async def buffered_receive():
+            nonlocal body_bytes, more_body
+            if more_body:
+                message = await receive()
+                if message["type"] == "http.request":
+                    body_bytes += message.get("body", b"")
+                    more_body = message.get("more_body", False)
+            return {"type": "http.request", "body": body_bytes, "more_body": more_body}
+
+        request = Request(scope, receive=buffered_receive)
 
         if request.method not in {"POST", "PUT", "PATCH"}:
-            await self.app(scope, receive, send)
+            await self.app(scope, buffered_receive, send)
             return
 
         content_type = request.headers.get("content-type", "")
         if "application/json" not in content_type.lower():
-            await self.app(scope, receive, send)
-            return
-
-        body = await request.body()
-        if not body:
-            await self.app(scope, receive, send)
+            await self.app(scope, buffered_receive, send)
             return
 
         try:
-            data = json.loads(body)
-        except json.JSONDecodeError:
-            await self.app(scope, receive, send)
+            data = await request.json()
+        except Exception:
+            await self.app(scope, buffered_receive, send)
             return
 
         def contains_malicious(value, depth=0) -> bool:
             if depth > self.max_depth:
                 return False
-
             if isinstance(value, str):
                 return any(pattern.search(value) for pattern in malicious_patterns)
             elif isinstance(value, dict):
@@ -75,10 +81,10 @@ class BlockMaliciousPayloadMiddleware:
                     None, 400, "Request blocked due to suspected malicious content."
                 ),
             )
-            await response(scope, receive, send)
+            await response(scope, buffered_receive, send)
             return
 
-        async def receive_with_body() -> dict:
-            return {"type": "http.request", "body": body, "more_body": False}
+        async def replay_receive():
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
 
-        await self.app(scope, receive_with_body, send)
+        await self.app(scope, replay_receive, send)
