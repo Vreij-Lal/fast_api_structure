@@ -910,14 +910,14 @@ async def sync_user_sumsub_sow_level_questionnaire(
     answers: List[Dict[str, Any]] = [
         answer("source_of_funds", row.get("source_of_funds")),
         answer("sow_details", row.get("sow_details")),
-        answer("sectionb_preferred_currency", row.get("sectionb_preferred_currency")),
+        answer("preferred_currency", row.get("sectionb_preferred_currency")),
         answer("total_net_worth_usd", row.get("total_net_worth_usd")),
         answer(
             "breakdown_employment_earnings", row.get("breakdown_employment_earnings")
         ),
         answer("breakdown_preferred_currency", row.get("breakdown_preferred_currency")),
         answer(
-            "breakdown_employment_earn_t7li2",
+            "breakdown_employment_earning",
             row.get("breakdown_employment_earn_t7li2"),
         ),
         answer(
