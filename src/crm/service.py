@@ -1369,3 +1369,212 @@ async def sync_applicant_sow_document_for_high_risk(
 
     logger.info("User %s SOW document synced to CRM", q_pk)
     return "new"
+
+
+CUSTOM_CLASSIFICATION_FIELD = "custom_classification_questionnaire_field"
+import src.sql.constants.sumsub_applicants_constants as applicant
+import src.sql.constants.sumsub_questionnaire_constants as questionnaire
+
+
+async def sync_user_sumsub_classification(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+
+    a_pk = int(dto.id)
+    logger.debug("CRM classification sync attempt for applicants.id=%s", a_pk)
+
+    SQL = """
+    SELECT
+        q.{q_id}                        AS questionnaire_id,
+        q.{q_applicant_id}              AS questionnaire_applicant_id,
+        a.{a_external_user_id}          AS external_user_id,
+        a.{a_review_result}             AS review_result,
+        a.{a_questionnaire_status}      AS questionnaire_status,
+        q.{q_classified_professional}   AS classified_professional,
+        q.{q_classified_ordinary}       AS classified_ordinary
+    FROM `{q_table}` q
+    JOIN `{a_table}` a
+      ON a.{a_applicant_id} = q.{q_applicant_id}
+    WHERE a.{a_id} = :applicant_pk
+      AND a.{a_is_active} = 1
+      AND q.{q_is_active} = 1
+    ORDER BY COALESCE(q.{q_updated_at}, q.{q_created_at}) DESC
+    LIMIT 1;
+    """.format(
+        q_table=questionnaire.TABLE_QUESTIONNAIRE,
+        q_id=questionnaire.COL_ID,
+        q_applicant_id=questionnaire.COL_APPLICANT_ID,
+        q_classified_professional=questionnaire.COL_CLASSIFIED_PROFESSIONAL,
+        q_classified_ordinary=questionnaire.COL_CLASSIFIED_ORDINARY,
+        q_created_at=questionnaire.COL_CREATED_AT,
+        q_updated_at=questionnaire.COL_UPDATED_AT,
+        q_is_active=questionnaire.COL_IS_ACTIVE,
+        a_table=applicant.TABLE_SUMSUB_APPLICANTS,
+        a_id=applicant.COL_ID,
+        a_applicant_id=applicant.COL_APPLICANT_ID,
+        a_external_user_id=applicant.COL_EXTERNAL_USER_ID,
+        a_review_result=applicant.COL_REVIEW_RESULT,
+        a_questionnaire_status=applicant.COL_QUESTIONNAIRE_STATUS,
+        a_is_active=applicant.COL_IS_ACTIVE,
+    )
+
+    try:
+        row = (
+            (await session.execute(text(SQL), {"applicant_pk": a_pk}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No active Sumsub questionnaire for this applicant.", 404)
+
+    logger.debug(
+        "SQL row (by applicants.id): q.id=%s app_id=%s",
+        row.get("questionnaire_id"),
+        row.get("questionnaire_applicant_id"),
+    )
+
+    TRUE_WORDS = {"true", "t", "yes", "y", "on", "checked", "1"}
+    FALSE_WORDS = {"false", "f", "no", "n", "off", "unchecked", "0", ""}
+
+    def _bool10(v: object) -> bool:
+        if v is None:
+            return False
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)):
+            return v != 0
+        s = str(v).strip().lower()
+        if s in TRUE_WORDS:
+            return True
+        if s in FALSE_WORDS:
+            return False
+        return s == "true"
+
+    raw_prof = row.get("classified_professional")
+    raw_ord = row.get("classified_ordinary")
+    logger.debug("Raw flags: professional=%r ordinary=%r", raw_prof, raw_ord)
+
+    is_professional = _bool10(raw_prof)
+    is_ordinary = _bool10(raw_ord)
+
+    if is_ordinary:
+        classification = "Ordinary Client"
+    elif is_professional:
+        classification = "Professional Client"
+    else:
+        classification = "Ordinary Client"
+
+    ext_uid = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except (ValueError, AttributeError):
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "customFields": {CUSTOM_CLASSIFICATION_FIELD: classification},
+    }
+
+    logger.debug(
+        "CRM classification sync body for applicants.id=%s (q.id=%s): %s (resolved=%r)",
+        a_pk,
+        row.get("questionnaire_id"),
+        body,
+        classification,
+    )
+
+    await post_to_crm_update_user(body)
+
+    logger.info(
+        "User %s classification ('%s') synced to CRM (applicants.id=%s, q.id=%s)",
+        crm_user_int,
+        classification,
+        a_pk,
+        row.get("questionnaire_id"),
+    )
+    return "ok"
+
+
+async def sync_user_sumsub_classification_by_applicant_id(
+    session: AsyncSession, applicant_id: str
+) -> str:
+    aid = applicant_id.strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400)
+
+    row = (
+        (
+            await session.execute(
+                text(SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID),
+                {"applicant_id": aid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row or not row.get("id"):
+        raise AppError("No Sumsub applicant found for this user.", 404)
+
+    dto = CrmUserSync(id=int(row["id"]))
+    return await sync_user_sumsub_classification(session, dto)
+
+
+import asyncio
+from src.database.core import SessionLocal
+
+
+async def run_sumsub_classification_sync_all() -> dict:
+
+    SQL_IDS = f"""
+        SELECT DISTINCT a.`{applicant.COL_ID}` AS id
+        FROM `{applicant.TABLE_SUMSUB_APPLICANTS}` a
+        JOIN `{questionnaire.TABLE_QUESTIONNAIRE}` q
+             ON q.`{questionnaire.COL_APPLICANT_ID}` = a.`{applicant.COL_APPLICANT_ID}`
+        WHERE a.`{applicant.COL_IS_ACTIVE}` = 1
+          AND q.`{questionnaire.COL_IS_ACTIVE}` = 1
+        ORDER BY a.`{applicant.COL_ID}` ASC
+    """
+
+    total = ok = failed = 0
+    throttle_ms = 40
+
+    async with SessionLocal() as session:
+        try:
+            rows = (await session.execute(text(SQL_IDS))).mappings().all()
+        except SQLAlchemyError:
+            logger.exception("Bulk classification: failed to list applicants.")
+            raise AppError("Database error while listing applicants.", 500)
+
+        ids = [int(r["id"]) for r in rows]
+        total = len(ids)
+
+        logger.info("Bulk classification sync starting: total_applicants=%s", total)
+
+        for aid in ids:
+            dto = CrmUserSync(id=aid)
+            try:
+                await sync_user_sumsub_classification(session, dto)
+                ok += 1
+            except AppError as e:
+                failed += 1
+                logger.warning(
+                    "Bulk classification: applicants.id=%s failed with AppError: %s",
+                    aid,
+                    e,
+                )
+            except Exception:
+                failed += 1
+                logger.exception(
+                    "Bulk classification: applicants.id=%s unexpected failure", aid
+                )
+
+            if throttle_ms:
+                await asyncio.sleep(throttle_ms / 1000.0)
+
+    summary = {"total": total, "ok": ok, "failed": failed}
+    logger.info("Bulk classification sync finished: %s", summary)
+    return summary
