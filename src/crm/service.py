@@ -1523,7 +1523,7 @@ async def sync_user_sumsub_classification_by_applicant_id(
     return await sync_user_sumsub_classification(session, dto)
 
 
-import asyncio
+import time, hmac, hashlib, httpx, asyncio
 from src.database.core import SessionLocal
 
 
@@ -1578,3 +1578,290 @@ async def run_sumsub_classification_sync_all() -> dict:
     summary = {"total": total, "ok": ok, "failed": failed}
     logger.info("Bulk classification sync finished: %s", summary)
     return summary
+
+
+CUSTOM_SUMSUB_APPLICANT_DOB_FIELD = "custom_sumsub_applicant_dob"
+from src.app.constants import (
+    SUMSUB_BASE_URL,
+    SUMSUB_APPLICANT_RESOURCES_PATH,
+    X_APP_TOKEN_HDR,
+    X_APP_ACCESS_TS_HDR,
+    X_APP_ACCESS_SIG_HDR,
+    SUMSUB_TIMEOUT,
+)
+
+
+async def fetch_sumsub_applicant(applicant_id: str) -> dict:
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
+    url = f"{SUMSUB_BASE_URL}{path}"
+
+    token = settings.sumsub_app_token
+    secret = settings.sumsub_secret
+    ts = str(int(time.time()))
+    sig = hmac.new(
+        secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+    ).hexdigest()
+
+    headers = {
+        X_APP_TOKEN_HDR: token,
+        X_APP_ACCESS_TS_HDR: ts,
+        X_APP_ACCESS_SIG_HDR: sig,
+    }
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+    if resp.status_code != 200:
+        raise AppError(
+            f"Sumsub returned {resp.status_code}: {resp.text}", resp.status_code
+        )
+    return resp.json()
+
+
+def _extract_dob(app_one: dict) -> Optional[str]:
+    info = app_one.get("info") or {}
+    dob = info.get("dob")
+    if dob:
+        return dob
+    for doc in info.get("idDocs") or []:
+        d = doc.get("dob")
+        if d:
+            return d
+    return None
+
+
+async def sync_user_sumsub_applicant_dob(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    a_pk = int(dto.id)
+    logger.debug("CRM DOB sync attempt for applicants.id=%s", a_pk)
+
+    SQL = """
+    SELECT
+        a.{a_applicant_id}     AS applicant_id,
+        a.{a_external_user_id} AS external_user_id
+    FROM `{a_table}` a
+    WHERE a.{a_id} = :applicant_pk
+      AND a.{a_is_active} = 1
+    LIMIT 1;
+    """.format(
+        a_table=applicant.TABLE_SUMSUB_APPLICANTS,
+        a_id=applicant.COL_ID,
+        a_applicant_id=applicant.COL_APPLICANT_ID,
+        a_external_user_id=applicant.COL_EXTERNAL_USER_ID,
+        a_is_active=applicant.COL_IS_ACTIVE,
+    )
+
+    try:
+        row = (
+            (await session.execute(text(SQL), {"applicant_pk": a_pk}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error (applicant)")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No active Sumsub applicant for this id.", 404)
+
+    applicant_id = row["applicant_id"]
+    ext_uid = row.get("external_user_id") or ""
+
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except (ValueError, AttributeError):
+        raise AppError("Malformed external_user_id.", 500)
+
+    app_one = await fetch_sumsub_applicant(applicant_id)
+    dob_iso = _extract_dob(app_one)
+    dob_ddmmyyyy = _to_dd_mm_yyyy(dob_iso)
+
+    if not dob_ddmmyyyy:
+        logger.info(
+            "No DOB found for applicants.id=%s (applicant_id=%s); skipping CRM update.",
+            a_pk,
+            applicant_id,
+        )
+        return "ok"
+
+    payload = {"user": crm_user_int, "birthDate": dob_ddmmyyyy}
+
+    payload.pop("customFields", None)
+
+    logger.debug(
+        "CRM DOB sync STRICT payload for applicants.id=%s (applicant_id=%s): %s",
+        a_pk,
+        applicant_id,
+        payload,
+    )
+
+    await post_to_crm_update_user(payload)
+
+    logger.info(
+        "User %s birthDate ('%s') synced to CRM (applicants.id=%s, applicant_id=%s)",
+        crm_user_int,
+        dob_ddmmyyyy,
+        a_pk,
+        applicant_id,
+    )
+    return "ok"
+
+
+SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID = """
+    SELECT a.{a_id} AS id
+    FROM `{a_table}` a
+    WHERE a.{a_applicant_id} = :applicant_id
+      AND a.{a_is_active} = 1
+    LIMIT 1;
+""".format(
+    a_table=applicant.TABLE_SUMSUB_APPLICANTS,
+    a_id=applicant.COL_ID,
+    a_applicant_id=applicant.COL_APPLICANT_ID,
+    a_is_active=applicant.COL_IS_ACTIVE,
+)
+
+
+async def sync_user_sumsub_applicant_dob_by_applicant_id(
+    session: AsyncSession, sumsub_applicant_id: str
+) -> str:
+    aid = (sumsub_applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400)
+
+    row = (
+        (
+            await session.execute(
+                text(SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID), {"applicant_id": aid}
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if not row or not row.get("id"):
+        raise AppError("No Sumsub applicant found for this applicant_id.", 404)
+
+    dto = CrmUserSync(id=int(row["id"]))
+    return await sync_user_sumsub_applicant_dob(session, dto)
+
+
+async def run_sumsub_applicant_dob_sync_all() -> dict:
+    SQL_IDS = f"""
+        SELECT DISTINCT a.`{applicant.COL_ID}` AS id
+        FROM `{applicant.TABLE_SUMSUB_APPLICANTS}` a
+        WHERE a.`{applicant.COL_IS_ACTIVE}` = 1
+        ORDER BY a.`{applicant.COL_ID}` ASC
+    """
+
+    total = ok = failed = 0
+    throttle_ms = 40
+
+    async with SessionLocal() as session:
+        try:
+            rows = (await session.execute(text(SQL_IDS))).mappings().all()
+        except SQLAlchemyError:
+            logger.exception("Bulk DOB: failed to list applicants.")
+            raise AppError("Database error while listing applicants.", 500)
+
+        ids = [int(r["id"]) for r in rows]
+        total = len(ids)
+        logger.info("Bulk DOB sync starting: total_applicants=%s", total)
+
+        for aid in ids:
+            dto = CrmUserSync(id=aid)
+            try:
+                await sync_user_sumsub_applicant_dob(session, dto)
+                ok += 1
+            except AppError as e:
+                failed += 1
+                logger.warning("Bulk DOB: applicants.id=%s AppError: %s", aid, e)
+            except Exception:
+                failed += 1
+                logger.exception("Bulk DOB: applicants.id=%s unexpected failure", aid)
+
+            if throttle_ms:
+                await asyncio.sleep(throttle_ms / 1000.0)
+
+    summary = {"total": total, "ok": ok, "failed": failed}
+    logger.info("Bulk DOB sync finished: %s", summary)
+    return summary
+
+
+import re
+from datetime import datetime
+from typing import Optional, Any
+
+
+def _extract_dob(app_one: dict) -> Optional[str]:
+    def _to_iso_date(val: Any) -> Optional[str]:
+        if val is None:
+            return None
+        s = str(val).strip()
+        if not s:
+            return None
+        if "T" in s:
+            s = s.split("T", 1)[0]
+        m = re.search(r"\b(\d{4})[-/](\d{2})[-/](\d{2})\b", s)
+        if m:
+            return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        for fmt in (
+            "%Y-%m-%d",
+            "%Y/%m/%d",
+            "%d-%m-%Y",
+            "%d/%m/%Y",
+            "%m-%d-%Y",
+            "%m/%d/%Y",
+        ):
+            try:
+                return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+        return None
+
+    info = app_one.get("info") or {}
+    dob = _to_iso_date(info.get("dob"))
+    if dob:
+        return dob
+
+    for doc in info.get("idDocs") or []:
+        dob = _to_iso_date(doc.get("dob"))
+        if dob:
+            return dob
+
+    def _deep_find_dob(node: Any) -> Optional[str]:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if str(k).lower() == "dob":
+                    d = _to_iso_date(v)
+                    if d:
+                        return d
+                found = _deep_find_dob(v)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for item in node:
+                found = _deep_find_dob(item)
+                if found:
+                    return found
+        return None
+
+    return _deep_find_dob(app_one)
+
+
+from datetime import datetime
+
+
+def _to_dd_mm_yyyy(iso_str: str | None) -> str | None:
+    if not iso_str:
+        return None
+    s = iso_str.strip()
+    if "T" in s:
+        s = s.split("T", 1)[0]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%d-%m-%Y")
+    except ValueError:
+        pass
+    for fmt in ("%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y", "%m-%d-%Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    return None

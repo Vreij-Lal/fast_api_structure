@@ -30,6 +30,7 @@ from src.crm.service import (
     sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk,
     sync_applicant_sow_document_for_high_risk,
     sync_user_sumsub_classification_by_applicant_id,
+    sync_user_sumsub_applicant_dob_by_applicant_id,
 )
 from src.sumsub_applicants_sow_document.service import (
     download_sumsub_applicant_sow_document,
@@ -251,6 +252,7 @@ async def review_sumsub_applicant(
 
         await sync_user_sumsub_sow_level_questionnaire(session, idd)
         await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
+        await sync_user_sumsub_applicant_dob_by_applicant_id(session, data.applicantId)
 
         await download_sow_level_documents(data.applicantId, session)
 
@@ -426,6 +428,9 @@ async def review_sumsub_applicant(
             ) and result_str.upper() == "GREEN":
                 await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
                 await sync_user_sumsub_classification_by_applicant_id(
+                    session, data.applicantId
+                )
+                await sync_user_sumsub_applicant_dob_by_applicant_id(
                     session, data.applicantId
                 )
                 try:
@@ -857,6 +862,10 @@ async def create_sumsub_applicant_from_crm_to_daman2025(
 async def applicant_tag_changed(
     session: AsyncSession, data: ApplicantTagsChanged
 ) -> None:
+    level_name = getattr(data, "levelName", "")
+    if level_name.lower() != SUMSUB_SOW_LEVELNAME.lower():
+        return
+
     applicant_id = getattr(data, "applicantId", None)
     if not applicant_id:
         logger.error("applicant_tag_changed: missing applicantId in payload: %s", data)
@@ -976,6 +985,7 @@ async def applicant_tag_changed(
 
         await fetch_and_save_sumsub_questionnaire(applicant_id, session)
         await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
+        await sync_user_sumsub_applicant_dob_by_applicant_id(session, data.applicantId)
         try:
             await sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk(
                 session, applicant_id
