@@ -29,6 +29,7 @@ from src.crm.service import (
     sync_sow_level_document_by_id,
     sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk,
     sync_applicant_sow_document_for_high_risk,
+    sync_user_sumsub_classification_by_applicant_id,
 )
 from src.sumsub_applicants_sow_document.service import (
     download_sumsub_applicant_sow_document,
@@ -249,6 +250,7 @@ async def review_sumsub_applicant(
         idd = CrmUserSync(id=roww.id)
 
         await sync_user_sumsub_sow_level_questionnaire(session, idd)
+        await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
 
         await download_sow_level_documents(data.applicantId, session)
 
@@ -423,7 +425,9 @@ async def review_sumsub_applicant(
                 str(questionnaire_status).upper() == "GREEN"
             ) and result_str.upper() == "GREEN":
                 await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
-
+                await sync_user_sumsub_classification_by_applicant_id(
+                    session, data.applicantId
+                )
                 try:
                     await sync_user_sumsub_questionnaire_by_applicant_id(
                         session, data.applicantId
@@ -971,7 +975,7 @@ async def applicant_tag_changed(
         )
 
         await fetch_and_save_sumsub_questionnaire(applicant_id, session)
-
+        await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
         try:
             await sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk(
                 session, applicant_id
