@@ -36,7 +36,10 @@ from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
 from src.sumsub_applicants_sow_document.service import run_sumsub_sow_download_then_sync
 from src.sumsub_csv_import.service import run_sumsub_csv_import
-from src.crm.service import run_sumsub_classification_sync_all
+from src.crm.service import (
+    run_sumsub_classification_sync_all,
+    run_sumsub_applicant_dob_sync_all,
+)
 
 os.makedirs("logs", exist_ok=True)
 
@@ -158,7 +161,8 @@ async def initialize_database():
 async def run_startup_jobs() -> None:
     # await run_sumsub_csv_import()
     # await run_sumsub_sow_download_then_sync()
-    await run_sumsub_classification_sync_all()
+    # await run_sumsub_classification_sync_all()
+    await run_sumsub_applicant_dob_sync_all()
 
 
 @app.on_event("shutdown")
