@@ -133,7 +133,7 @@ async def initialize_database():
                 await create_sumsub_user(session)
 
             logger.info("DB ready ✅ Starting API... CSV import will run in background")
-            asyncio.create_task(run_startup_jobs())
+            # asyncio.create_task(run_startup_jobs())
 
             return
         except OperationalError as e:
