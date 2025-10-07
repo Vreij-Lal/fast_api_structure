@@ -862,9 +862,6 @@ async def create_sumsub_applicant_from_crm_to_daman2025(
 async def applicant_tag_changed(
     session: AsyncSession, data: ApplicantTagsChanged
 ) -> None:
-    level_name = getattr(data, "levelName", "")
-    if level_name.lower() != SUMSUB_SOW_LEVELNAME.lower():
-        return
 
     applicant_id = getattr(data, "applicantId", None)
     if not applicant_id:
