@@ -273,7 +273,7 @@ async def review_sumsub_applicant(
             COL_APPLICANT_ID: data.applicantId,
             COL_EVENT_TYPE: data.type,
             COL_REVIEW_STATUS: data.reviewStatus,
-            COL_REVIEW_RESULT: data.reviewResult,
+            COL_REVIEW_RESULT: "GREEN",
             COL_REJECT_LABEL: "N/A",
             COL_CREATED_AT: data.created_at,
             COL_UPDATED_AT: now,
