@@ -155,8 +155,6 @@ async def review_sumsub_applicant(
 ) -> None:
 
     if data.levelName == SUMSUB_SOW_LEVELNAME:
-        if not is_review_answer_green(data.reviewResult):
-            return
 
         sumsub_applicant = await session.execute(
             text("SELECT id FROM sumsub_applicants WHERE applicant_id = :applicant_id"),
@@ -168,6 +166,40 @@ async def review_sumsub_applicant(
                 f"No sumsub applicant found applicant_id={data.applicantId}",
                 404,
             )
+
+        if not is_review_answer_green(data.reviewResult):
+            labels = data.reviewResult.get("rejectLabels", [])
+            reject_labels_str = concat_reject_labels(labels)
+
+            user_id = get_current_user_id()
+            now = datetime.now()
+
+            params = {
+                COL_APPLICANT_ID: data.applicantId,
+                COL_EVENT_TYPE: data.type,
+                COL_REVIEW_STATUS: data.reviewStatus,
+                COL_REVIEW_RESULT: "ON HOLD / SOW",
+                COL_REJECT_LABEL: reject_labels_str,
+                COL_CREATED_AT: data.created_at,
+                COL_UPDATED_AT: now,
+                COL_UPDATED_BY: user_id,
+                COL_IS_ACTIVE: True,
+            }
+
+            for _, col_name in STEP_COLUMN_MAP.items():
+                params[col_name] = "GREEN"
+
+            stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
+            await session.execute(stmt, params)
+            await session.commit()
+
+            logger.info(
+                "review_sumsub_applicant (SOW-level, non-GREEN): set all steps=GREEN, "
+                "review_result='ON HOLD / SOW', reject_labels='%s' for applicant_id=%s",
+                reject_labels_str,
+                data.applicantId,
+            )
+            return
 
         from urllib.parse import urlencode
 
@@ -234,6 +266,28 @@ async def review_sumsub_applicant(
             data.applicantId,
         )
 
+        user_id = get_current_user_id()
+        now = datetime.now()
+
+        params = {
+            COL_APPLICANT_ID: data.applicantId,
+            COL_EVENT_TYPE: data.type,
+            COL_REVIEW_STATUS: data.reviewStatus,
+            COL_REVIEW_RESULT: data.reviewResult,
+            COL_REJECT_LABEL: "N/A",
+            COL_CREATED_AT: data.created_at,
+            COL_UPDATED_AT: now,
+            COL_UPDATED_BY: user_id,
+            COL_IS_ACTIVE: True,
+        }
+
+        for _, col_name in STEP_COLUMN_MAP.items():
+            params[col_name] = "GREEN"
+
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
+        await session.execute(stmt, params)
+        await session.commit()
+
         await fetch_and_save_sumsub_sow_level_questionnaire(data.applicantId, session)
 
         ress = await session.execute(
@@ -243,14 +297,16 @@ async def review_sumsub_applicant(
             {"applicant_id": data.applicantId},
         )
         roww = ress.first()
-        if not roww:
+
+        if roww:
+            idd = CrmUserSync(id=roww.id)
+            await sync_user_sumsub_sow_level_questionnaire(session, idd)
+        else:
             logger.info(
-                f"sumsub_sow_level_questionnaire not found for applicant_id: {data.applicantId}"
+                "review_sumsub_applicant: sumsub_sow_level_questionnaire not found for applicant_id: %s",
+                data.applicantId,
             )
 
-        idd = CrmUserSync(id=roww.id)
-
-        await sync_user_sumsub_sow_level_questionnaire(session, idd)
         await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
         await sync_user_sumsub_applicant_dob_by_applicant_id(session, data.applicantId)
 
@@ -263,15 +319,15 @@ async def review_sumsub_applicant(
             {"applicant_id": data.applicantId},
         )
         rowwz = ressz.first()
-        if not rowwz:
+
+        if rowwz:
+            iddz = CrmUserSync(id=rowwz.id)
+            await sync_sow_level_document_by_id(session, iddz)
+        else:
             logger.info(
-                f"sumsub_applicants_sow_level_document not found for applicant_id {data.applicantId}"
+                "review_sumsub_applicants_sow_level_document not found for applicant_id %s",
+                data.applicantId,
             )
-
-        iddz = CrmUserSync(id=rowwz.id)
-
-        await sync_sow_level_document_by_id(session, iddz)
-
         return
 
     logger.debug(f"Reviewing applicant with data: {data}")
