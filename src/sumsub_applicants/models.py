@@ -72,7 +72,7 @@ class ApplicantTagsChanged(BaseModel):
     sandboxMode: bool = False
     clientId: Optional[str] = None
     reviewStatus: str
-    reviewResult: Union[Dict[str, Any], str]
+    reviewResult: Optional[Union[Dict[str, Any], str]] = None
     createdAtMs: Union[int, str]
 
     @field_validator("createdAtMs", mode="before")
