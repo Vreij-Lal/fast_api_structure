@@ -328,6 +328,7 @@ async def review_sumsub_applicant(
                 "review_sumsub_applicants_sow_level_document not found for applicant_id %s",
                 data.applicantId,
             )
+        await sync_sumsub_user_step_statuses_by_applicant_id(session, data.applicantId)
         return
 
     logger.debug(f"Reviewing applicant with data: {data}")
