@@ -9,6 +9,7 @@ from src.crm.service import (
     sync_sow_level_document_by_id,
     sync_user_sumsub_classification,
     sync_user_sumsub_applicant_dob,
+    sync_user_place_of_birth,
 )
 from src.utils.response_builder import make_response
 from src.decorators.superadmin_decorator import require_superadmin
@@ -175,4 +176,21 @@ async def sync_user_dob(userId: CrmUserSync, db: AsyncSession = Depends(get_db))
     return JSONResponse(
         status_code=201,
         content=make_response({}, 201, "User DOB synced to CRM successfully."),
+    )
+
+
+@router.post(
+    "/syncuserplaceofbirth",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_user_place_of_birth_endpoint(
+    userId: CrmUserSync, db: AsyncSession = Depends(get_db)
+):
+    await sync_user_place_of_birth(db, userId)
+    return JSONResponse(
+        status_code=201,
+        content=make_response(
+            {}, 201, "User place_of_birth synced to CRM successfully."
+        ),
     )
