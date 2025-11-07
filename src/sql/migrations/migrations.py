@@ -222,3 +222,8 @@ CREATE TABLE IF NOT EXISTS `{sow_level_q.TABLE_SUMSUB_SOW_LEVEL_QUESTIONNAIRE}` 
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
+
+alter_questionnaire_table_remove_place_of_birth = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+DROP COLUMN `{questionnaire.COL_PLACE_OF_BIRTH}`;
+"""
