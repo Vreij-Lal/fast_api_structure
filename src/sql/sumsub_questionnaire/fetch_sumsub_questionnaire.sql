@@ -23,6 +23,7 @@ SELECT
   q.other_country_tax_number,
   q.account_currency,
   q.client_declaration_agree,
+  q.place_of_birth,
   CAST(q.crm_sync AS UNSIGNED)   AS crm_sync,
   a.external_user_id,
   a.review_result,

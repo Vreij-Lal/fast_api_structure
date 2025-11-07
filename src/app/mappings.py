@@ -82,6 +82,7 @@ from src.sql.constants.sumsub_questionnaire_constants import (
     COL_OTHER_COUNTRY_TAX_NUMBER,
     COL_ACCOUNT_CURRENCY,
     COL_CLIENT_DECLARATION_AGREE,
+    COL_PLACE_OF_BIRTH,
 )
 
 
@@ -282,4 +283,5 @@ def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
         COL_CLIENT_DECLARATION_AGREE: to_bool(
             get("individualdeclaration", "clientdecalrationagree")
         ),
+        COL_PLACE_OF_BIRTH: get("personalinformation", "place_of_birth"),
     }
