@@ -223,7 +223,7 @@ CREATE TABLE IF NOT EXISTS `{sow_level_q.TABLE_SUMSUB_SOW_LEVEL_QUESTIONNAIRE}` 
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
 
-alter_questionnaire_table_add_place_of_birth = f"""
+alter_questionnaire_table_remove_place_of_birth = f"""
 ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
-ADD COLUMN `{questionnaire.COL_PLACE_OF_BIRTH}` VARCHAR(255) NULL DEFAULT 'N/A';
+DROP COLUMN `{questionnaire.COL_PLACE_OF_BIRTH}`;
 """

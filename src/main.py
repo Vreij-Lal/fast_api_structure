@@ -31,7 +31,7 @@ from src.sql.migrations.migrations import (
     sow_level_applicants_table,
     sumsub_applicants_sow_level_document_table,
     sumsub_sow_level_questionnaire_table,
-    alter_questionnaire_table_add_place_of_birth,
+    alter_questionnaire_table_remove_place_of_birth,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -129,12 +129,20 @@ async def initialize_database():
 
                 try:
                     await conn.execute(
-                        text(alter_questionnaire_table_add_place_of_birth)
+                        text(alter_questionnaire_table_remove_place_of_birth)
                     )
                 except SQLAlchemyError as e:
-                    if "duplicate column name" in str(e).lower():
+                    if any(
+                        x in str(e).lower()
+                        for x in [
+                            "unknown column",
+                            "does not exist",
+                            "no such column",
+                            "check that column/key exists",
+                        ]
+                    ):
                         logger.info(
-                            "Column place_of_birth already exists, skipping migration"
+                            "Column place_of_birth does not exist, skipping migration"
                         )
                     else:
                         raise
