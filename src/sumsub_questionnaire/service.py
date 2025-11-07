@@ -65,7 +65,6 @@ async def create_questionnaire(session: AsyncSession, data):
         questionnaire.COL_OTHER_COUNTRY_TAX_NUMBER: data.other_country_tax_number,
         questionnaire.COL_ACCOUNT_CURRENCY: data.account_currency,
         questionnaire.COL_CLIENT_DECLARATION_AGREE: int(data.client_declaration_agree),
-        questionnaire.COL_PLACE_OF_BIRTH: data.place_of_birth,
         questionnaire.COL_CREATED_AT: now,
         questionnaire.COL_CREATED_BY: user_id,
         questionnaire.COL_IS_ACTIVE: 1,
