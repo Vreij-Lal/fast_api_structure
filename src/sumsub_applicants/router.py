@@ -9,6 +9,7 @@ from src.sumsub_applicants.models import (
     SumsubStatusRequest,
     SumsubApplicantInspectionIdUpdateRequest,
     ApplicantTagsChanged,
+    ApplicantLevelChanged,
 )
 from src.sumsub_applicants.service import (
     create_sumsub_applicant,
@@ -16,6 +17,7 @@ from src.sumsub_applicants.service import (
     check_sumsub_applicant_steps,
     update_sumsub_applicant_inspection_id,
     applicant_tag_changed,
+    change_sumsub_applicant_level,
 )
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
@@ -69,6 +71,22 @@ async def api_applicant_tag_changed(
     return JSONResponse(
         status_code=200,
         content=make_response(None, 200, "Applicant reviewed successfully."),
+    )
+
+
+@router.post(
+    "/lvl-changed",
+    response_model=GenericResponse[None],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_review_applicant(
+    data: ApplicantLevelChanged,
+    db: AsyncSession = Depends(get_db),
+):
+    await change_sumsub_applicant_level(db, data)
+    return JSONResponse(
+        status_code=200,
+        content=make_response(None, 200, "Applicant level changed successfully."),
     )
 
 

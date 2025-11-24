@@ -193,6 +193,7 @@ async def sync_user_sumsub_questionnaire(
         answer("other_country_tax_number", row.get("other_country_tax_number")),
         answer("account_currency", row.get("account_currency")),
         answer("client_declaration", row.get("client_declaration_agree"), chk=True),
+        answer("place_of_birth", row.get("place_of_birth")),
     ]
 
     ext_uid: str = row.get("external_user_id") or ""
@@ -1257,6 +1258,7 @@ async def sync_user_sumsub_questionnaire_for_high_risk(
         answer("other_country_tax_number", row.get("other_country_tax_number")),
         answer("account_currency", row.get("account_currency")),
         answer("client_declaration", row.get("client_declaration_agree"), chk=True),
+        answer("place_of_birth", row.get("place_of_birth")),
     ]
 
     ext_uid: str = row.get("external_user_id") or ""
@@ -1372,6 +1374,7 @@ async def sync_applicant_sow_document_for_high_risk(
 
 
 CUSTOM_CLASSIFICATION_FIELD = "custom_classification_questionnaire_field"
+CUSTOM_PLACE_OF_BIRTH_FIELD = "custom_place_of_birth_field"
 import src.sql.constants.sumsub_applicants_constants as applicant
 import src.sql.constants.sumsub_questionnaire_constants as questionnaire
 
@@ -1865,3 +1868,139 @@ def _to_dd_mm_yyyy(iso_str: str | None) -> str | None:
         except ValueError:
             continue
     return None
+
+
+async def sync_user_place_of_birth(session: AsyncSession, dto: CrmUserSync) -> str:
+    a_pk = int(dto.id)
+    logger.debug("CRM place_of_birth sync attempt for applicants.id=%s", a_pk)
+    SQL = """
+    SELECT
+        q.{q_id}                  AS questionnaire_id,
+        q.{q_applicant_id}        AS questionnaire_applicant_id,
+        a.{a_external_user_id}    AS external_user_id,
+        q.{q_place_of_birth}      AS place_of_birth
+    FROM `{q_table}` q
+    JOIN `{a_table}` a
+      ON a.{a_applicant_id} = q.{q_applicant_id}
+    WHERE a.{a_id} = :applicant_pk
+      AND a.{a_is_active} = 1
+      AND q.{q_is_active} = 1
+    ORDER BY COALESCE(q.{q_updated_at}, q.{q_created_at}) DESC
+    LIMIT 1;
+    """.format(
+        q_table=questionnaire.TABLE_QUESTIONNAIRE,
+        q_id=questionnaire.COL_ID,
+        q_applicant_id=questionnaire.COL_APPLICANT_ID,
+        q_place_of_birth=questionnaire.COL_PLACE_OF_BIRTH,
+        q_created_at=questionnaire.COL_CREATED_AT,
+        q_updated_at=questionnaire.COL_UPDATED_AT,
+        q_is_active=questionnaire.COL_IS_ACTIVE,
+        a_table=applicant.TABLE_SUMSUB_APPLICANTS,
+        a_id=applicant.COL_ID,
+        a_applicant_id=applicant.COL_APPLICANT_ID,
+        a_external_user_id=applicant.COL_EXTERNAL_USER_ID,
+        a_is_active=applicant.COL_IS_ACTIVE,
+    )
+
+    try:
+
+        row = (
+            (await session.execute(text(SQL), {"applicant_pk": a_pk}))
+            .mappings()
+            .first()
+        )
+
+    except SQLAlchemyError:
+        logger.exception("Database read error (place_of_birth)")
+        raise AppError("Database error.", 500)
+
+    if not row:
+
+        raise AppError("No active Sumsub questionnaire for this applicant.", 404)
+
+    logger.debug(
+        "SQL row (by applicants.id): q.id=%s app_id=%s",
+        row.get("questionnaire_id"),
+        row.get("questionnaire_applicant_id"),
+    )
+
+    pob_raw = row.get("place_of_birth")
+    place_of_birth = (str(pob_raw).strip() if pob_raw is not None else "") or "N/A"
+    ext_uid = row.get("external_user_id") or ""
+
+    try:
+
+        crm_user_int = int(ext_uid.split(":")[-1])
+
+    except (ValueError, AttributeError):
+
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "customFields": {CUSTOM_PLACE_OF_BIRTH_FIELD: place_of_birth},
+    }
+
+    logger.debug(
+        "CRM place_of_birth sync body for applicants.id=%s (q.id=%s): %s",
+        a_pk,
+        row.get("questionnaire_id"),
+        body,
+    )
+
+    await post_to_crm_update_user(body)
+
+    logger.info(
+        "User %s place_of_birth ('%s') synced to CRM (applicants.id=%s, q.id=%s)",
+        crm_user_int,
+        place_of_birth,
+        a_pk,
+        row.get("questionnaire_id"),
+    )
+    return "ok"
+
+
+async def run_sumsub_place_of_birth_sync_all() -> dict:
+
+    SQL_IDS = f"""
+        SELECT DISTINCT a.`{applicant.COL_ID}` AS id
+        FROM `{applicant.TABLE_SUMSUB_APPLICANTS}` a
+        JOIN `{questionnaire.TABLE_QUESTIONNAIRE}` q
+             ON q.`{questionnaire.COL_APPLICANT_ID}` = a.`{applicant.COL_APPLICANT_ID}`
+        WHERE a.`{applicant.COL_IS_ACTIVE}` = 1
+          AND q.`{questionnaire.COL_IS_ACTIVE}` = 1
+        ORDER BY a.`{applicant.COL_ID}` ASC
+    """
+    total = ok = failed = 0
+    throttle_ms = 40
+    async with SessionLocal() as session:
+        try:
+            rows = (await session.execute(text(SQL_IDS))).mappings().all()
+        except SQLAlchemyError:
+            logger.exception("Bulk place_of_birth: failed to list applicants.")
+            raise AppError("Database error while listing applicants.", 500)
+        ids = [int(r["id"]) for r in rows]
+        total = len(ids)
+        logger.info("Bulk place_of_birth sync starting: total_applicants=%s", total)
+        for aid in ids:
+            dto = CrmUserSync(id=aid)
+            try:
+                await sync_user_place_of_birth(session, dto)
+                ok += 1
+            except AppError as e:
+                failed += 1
+                logger.warning(
+                    "Bulk place_of_birth: applicants.id=%s failed with AppError: %s",
+                    aid,
+                    e,
+                )
+            except Exception:
+                failed += 1
+                logger.exception(
+                    "Bulk place_of_birth: applicants.id=%s unexpected failure", aid
+                )
+            if throttle_ms:
+                await asyncio.sleep(throttle_ms / 1000.0)
+    summary = {"total": total, "ok": ok, "failed": failed}
+    logger.info("Bulk place_of_birth sync finished: %s", summary)
+    return summary

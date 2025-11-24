@@ -31,7 +31,7 @@ from src.sql.migrations.migrations import (
     sow_level_applicants_table,
     sumsub_applicants_sow_level_document_table,
     sumsub_sow_level_questionnaire_table,
-    alter_questionnaire_table_remove_place_of_birth,
+    alter_questionnaire_table_add_place_of_birth,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -117,35 +117,29 @@ async def initialize_database():
                 await conn.execute(text(sumsub_applicants_sow_level_document_table))
                 await conn.execute(text(sumsub_sow_level_questionnaire_table))
 
-                try:
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running crm_sync migration…")
                     await conn.execute(text(alter_questionnaire_table_add_crm_sync))
-                except SQLAlchemyError as e:
-                    if "duplicate column name" in str(e).lower():
-                        logger.info(
-                            "Column crm_sync already exists, skipping migration"
-                        )
-                    else:
-                        raise
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("crm_sync already exists — skipping")
+                else:
+                    logger.error(f"crm_sync migration failed: {e}")
+                    raise
 
-                try:
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running place_of_birth migration…")
                     await conn.execute(
-                        text(alter_questionnaire_table_remove_place_of_birth)
+                        text(alter_questionnaire_table_add_place_of_birth)
                     )
-                except SQLAlchemyError as e:
-                    if any(
-                        x in str(e).lower()
-                        for x in [
-                            "unknown column",
-                            "does not exist",
-                            "no such column",
-                            "check that column/key exists",
-                        ]
-                    ):
-                        logger.info(
-                            "Column place_of_birth does not exist, skipping migration"
-                        )
-                    else:
-                        raise
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("place_of_birth already exists — skipping")
+                else:
+                    logger.error(f"place_of_birth migration failed: {e}")
+                    raise
 
             logger.info("Database tables initialized successfully")
 
