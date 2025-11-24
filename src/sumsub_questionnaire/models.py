@@ -31,6 +31,7 @@ class QuestionnaireCreate(BaseModel):
     other_country_tax_number: Optional[str] = None
     account_currency: Optional[str] = None
     client_declaration_agree: bool
+    place_of_birth: Optional[str] = None
 
 
 class QuestionnaireFetchRequest(BaseModel):

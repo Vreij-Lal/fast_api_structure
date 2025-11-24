@@ -12,6 +12,7 @@ from src.sumsub_applicants.models import (
     ApplicantCreated,
     ApplicantReviewed,
     ApplicantTagsChanged,
+    ApplicantLevelChanged,
 )
 from src.logger import logger
 from src.utils.exceptions import AppError
@@ -50,6 +51,8 @@ from src.app.constants import (
     SUMSUB_APPLICANT_RESOURCES_PATH,
     SUMSUB_SOW_LEVELNAME,
     SUMSUB_CHANGE_LEVEL_PATH,
+    SUMSUB_CRM_LEVELNAME,
+    SUMSUB_DAMAN2025_LEVELNAME,
 )
 
 from src.app.mappings import STEP_COLUMN_MAP
@@ -1134,3 +1137,130 @@ async def applicant_tag_changed(
         return
 
     return
+
+
+async def change_sumsub_applicant_level(
+    session: AsyncSession, data: ApplicantLevelChanged
+) -> None:
+
+    if (
+        data.previousLevelName == SUMSUB_CRM_LEVELNAME
+        and data.levelName == SUMSUB_DAMAN2025_LEVELNAME
+    ):
+
+        try:
+
+            green = is_review_answer_green(data.reviewResult)
+            result_str = "GREEN" if green else "RED"
+
+            from types import SimpleNamespace
+
+            created_like = SimpleNamespace(
+                applicantId=data.applicantId,
+                externalUserId=getattr(data, "externalUserId", None),
+                clientId=getattr(data, "clientId", None),
+                sandboxMode=getattr(data, "sandboxMode", None),
+                inspectionId=getattr(data, "inspectionId", None),
+                correlationId=getattr(data, "correlationId", None),
+                levelName=getattr(data, "levelName", None),
+                type=data.type,
+                created_at=data.created_at,
+                reviewStatus=data.reviewStatus,
+            )
+
+            if result_str == "RED":
+                labels = data.reviewResult.get("rejectLabels", [])
+                reject_labels_str = concat_reject_labels(labels)
+                await create_sumsub_applicant_from_crm_to_daman2025(
+                    session,
+                    created_like,
+                    rev_res=result_str,
+                    reject_labels=reject_labels_str,
+                    commit=False,
+                )
+                await session.commit()
+                logger.info(
+                    "Applicant upserted successfully: %s",
+                    data.applicantId,
+                )
+            else:
+                await create_sumsub_applicant_from_crm_to_daman2025(
+                    session,
+                    created_like,
+                    rev_res=result_str,
+                    reject_labels=NOT_APPLICABLE,
+                    commit=False,
+                )
+                await session.commit()
+                logger.info(
+                    "Applicant upserted successfully: %s",
+                    data.applicantId,
+                )
+            try:
+                await sync_sumsub_user_reject_labels_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub reject labels: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub sync")
+
+            try:
+                step_statuses = await check_sumsub_applicant_steps(
+                    session, data.applicantId
+                )
+
+                try:
+                    await sync_sumsub_user_step_statuses_by_applicant_id(
+                        session, data.applicantId
+                    )
+                except AppError as e:
+                    logger.error(
+                        "CRM steps sync (review) failed for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during CRM steps sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
+
+                logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+                questionnaire_status = step_statuses.get("questionnaire")
+
+                if (
+                    str(questionnaire_status).upper() == "GREEN"
+                ) and result_str.upper() == "GREEN":
+                    await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                    await sync_user_sumsub_classification_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    await sync_user_sumsub_applicant_dob_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    try:
+                        await sync_user_sumsub_questionnaire_by_applicant_id(
+                            session, data.applicantId
+                        )
+                    except AppError as e:
+                        logger.error(
+                            "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub steps after review: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub steps sync")
+
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant review")
+            raise
