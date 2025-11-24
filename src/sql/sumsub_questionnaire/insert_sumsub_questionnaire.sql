@@ -27,6 +27,7 @@ INSERT INTO sumsub_questionnaire (
     other_country_tax_number,
     account_currency,
     client_declaration_agree,
+    place_of_birth,
     created_at,
     created_by,
     is_active
@@ -59,6 +60,7 @@ INSERT INTO sumsub_questionnaire (
     :other_country_tax_number,
     :account_currency,
     :client_declaration_agree,
+    :place_of_birth,
     :created_at,
     :created_by,
     :is_active
@@ -91,6 +93,7 @@ ON DUPLICATE KEY UPDATE
     other_country_tax_number = VALUES(other_country_tax_number),
     account_currency = VALUES(account_currency),
     client_declaration_agree = VALUES(client_declaration_agree),
+    place_of_birth = VALUES(place_of_birth),
     updated_at = :updated_at,
     updated_by = :updated_by,
     is_active = VALUES(is_active)
