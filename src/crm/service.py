@@ -1374,7 +1374,7 @@ async def sync_applicant_sow_document_for_high_risk(
 
 
 CUSTOM_CLASSIFICATION_FIELD = "custom_classification_questionnaire_field"
-CUSTOM_PLACE_OF_BIRTH_FIELD = "Place of Birth"
+CUSTOM_PLACE_OF_BIRTH_FIELD = "custom_place_of_birth_field"
 import src.sql.constants.sumsub_applicants_constants as applicant
 import src.sql.constants.sumsub_questionnaire_constants as questionnaire
 
