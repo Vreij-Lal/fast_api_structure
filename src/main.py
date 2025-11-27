@@ -148,7 +148,7 @@ async def initialize_database():
                 await create_sumsub_user(session)
 
             logger.info("DB ready ✅ Starting API... CSV import will run in background")
-            # asyncio.create_task(run_startup_jobs())
+            asyncio.create_task(run_startup_jobs())
 
             return
         except OperationalError as e:
@@ -173,12 +173,11 @@ async def initialize_database():
     raise RuntimeError("Database initialization failed")
 
 
-"""async def run_startup_jobs() -> None:
-    # await run_sumsub_csv_import()
+async def run_startup_jobs() -> None:
+    await run_sumsub_csv_import()
     # await run_sumsub_sow_download_then_sync()
     # await run_sumsub_classification_sync_all()
     # await run_sumsub_applicant_dob_sync_all()
-"""
 
 
 @app.on_event("shutdown")
