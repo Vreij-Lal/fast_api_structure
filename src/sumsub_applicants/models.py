@@ -98,7 +98,7 @@ class ApplicantLevelChanged(BaseModel):
     externalUserId: str
     sandboxMode: bool = False
     reviewStatus: str
-    reviewResult: Optional[Dict[str, Any]] = None
+    reviewResult: Dict[str, Any] = {}
     createdAt: Optional[Union[int, str]] = None
     createdAtMs: Optional[Union[int, str]] = None
     sourceKey: Optional[str] = None
