@@ -380,6 +380,9 @@ async def review_sumsub_applicant(
                 for _, col_name in STEP_COLUMN_MAP.items():
                     params[col_name] = result_str if green else None
 
+            await session.execute(stmt, params)
+            await session.commit()
+
             try:
                 await sync_sumsub_user_reject_labels_by_applicant_id(
                     session, data.applicantId
