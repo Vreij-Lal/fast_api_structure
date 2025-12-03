@@ -31,6 +31,7 @@ from src.sql.constants.sumsub_applicants_constants import (
     COL_IDENTITY_VERIFICATION_STATUS,
     COL_PROOF_OF_RESIDENCE_STATUS,
     COL_REVIEW_RESULT,
+    COL_SELFIE_STATUS,
 )
 
 
@@ -60,10 +61,17 @@ SQL_FETCH_REJECTION_BY_APPLICANT_ID = load_sql(
 
 SQL_FETCH_STEPS = load_sql("sumsub_applicants/fetch_sumsub_applicant_step_statuses.sql")
 
+SQL_FETCH_SELFIE_VERSION_STEPS = load_sql(
+    "sumsub_applicants/fetch_sumsub_applicant_selfie_version_step_statuses.sql"
+)
+
 SQL_FETCH_STEPS_BY_APPLICANT_ID = load_sql(
     "sumsub_applicants/fetch_sumsub_applicant_step_statuses_by_applicant_id.sql"
 )
 
+SQL_FETCH_STEPS_SELFIE_VERSION_BY_APPLICANT_ID = load_sql(
+    "sumsub_applicants/fetch_sumsub_applicant_selfie_version_step_statuses_by_applicant_id.sql"
+)
 SQL_FETCH_APPLICANT_PK_BY_APPLICANT_ID = load_sql(
     "sumsub_applicants/fetch_sumsub_applicant_pk_by_applicant_id.sql"
 )
@@ -2004,3 +2012,124 @@ async def run_sumsub_place_of_birth_sync_all() -> dict:
     summary = {"total": total, "ok": ok, "failed": failed}
     logger.info("Bulk place_of_birth sync finished: %s", summary)
     return summary
+
+
+async def sync_sumsub_user_selfie_version_step_statuses_by_applicant_id(
+    session: AsyncSession, applicant_id: str
+) -> str:
+    try:
+        row = (
+            (
+                await session.execute(
+                    text(SQL_FETCH_STEPS_SELFIE_VERSION_BY_APPLICANT_ID),
+                    {"applicant_id": applicant_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No Sumsub applicant found for this user.", 404)
+
+    ext_uid: str = row.get(COL_EXTERNAL_USER_ID) or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    def norm(val: object) -> str:
+        v = (val or "").strip().upper()
+        return v if v in {"GREEN", "RED", "PENDING"} else ("PENDING" if not v else v)
+
+    body = {
+        "user": crm_user_int,
+        "customFields": {
+            "custom_sumsub_phone_verification": norm(
+                row.get(COL_PHONE_VERIFICATION_STATUS)
+            ),
+            "custom_sumsub_questionnaire": norm(row.get(COL_QUESTIONNAIRE_STATUS)),
+            "custom_sumsub_identity_verification": norm(
+                row.get(COL_IDENTITY_VERIFICATION_STATUS)
+            ),
+            "custom_sumsub_proof_of_residence": norm(
+                row.get(COL_PROOF_OF_RESIDENCE_STATUS)
+            ),
+            "custom_sumsub_selfie": norm(row.get(COL_SELFIE_STATUS)),
+            "custom_sumsub_review_result": norm(row.get(COL_REVIEW_RESULT)),
+        },
+    }
+
+    logger.info("CRM sync (steps) by applicant_id -> user=%s", crm_user_int)
+
+    try:
+        await post_to_crm_update_user(body)
+    except Exception:
+        logger.exception(
+            "CRM sync (steps) failed for applicant_id=%s",
+            applicant_id,
+        )
+        raise AppError("CRM sync error.", 502)
+
+    return "ok"
+
+
+async def sync_sumsub_user_selfie_version_step_statuses(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    a_pk: int = dto.id
+    logger.debug("CRM sync (steps) attempt for applicants.id=%s", a_pk)
+
+    try:
+        row = (
+            (await session.execute(text(SQL_FETCH_SELFIE_VERSION_STEPS), {"id": a_pk}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No Sumsub applicant found for this user.", 404)
+
+    ext_uid: str = row.get(COL_EXTERNAL_USER_ID) or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    def norm(val: object) -> str:
+        v = (val or "").strip().upper()
+        return v if v in {"GREEN", "RED", "PENDING"} else ("PENDING" if not v else v)
+
+    body = {
+        "user": crm_user_int,
+        "customFields": {
+            "custom_sumsub_phone_verification": norm(
+                row.get(COL_PHONE_VERIFICATION_STATUS)
+            ),
+            "custom_sumsub_questionnaire": norm(row.get(COL_QUESTIONNAIRE_STATUS)),
+            "custom_sumsub_identity_verification": norm(
+                row.get(COL_IDENTITY_VERIFICATION_STATUS)
+            ),
+            "custom_sumsub_proof_of_residence": norm(
+                row.get(COL_PROOF_OF_RESIDENCE_STATUS)
+            ),
+            "custom_sumsub_selfie": norm(row.get(COL_SELFIE_STATUS)),
+            "custom_sumsub_review_result": norm(row.get(COL_REVIEW_RESULT)),
+        },
+    }
+
+    logger.info("CRM sync (steps) -> user=%s", crm_user_int)
+
+    try:
+        await post_to_crm_update_user(body)
+    except Exception:
+        logger.exception("CRM sync (steps) failed for applicants.id=%s", a_pk)
+        raise AppError("CRM sync error.", 502)
+
+    return "ok"
