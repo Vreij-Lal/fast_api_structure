@@ -32,6 +32,7 @@ from src.sql.migrations.migrations import (
     sumsub_applicants_sow_level_document_table,
     sumsub_sow_level_questionnaire_table,
     alter_questionnaire_table_add_place_of_birth,
+    alter_sumsub_applicants_selfie_status,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -141,6 +142,17 @@ async def initialize_database():
                     logger.error(f"place_of_birth migration failed: {e}")
                     raise
 
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running selfie_status migration…")
+                    await conn.execute(text(alter_sumsub_applicants_selfie_status))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("selfie_status already exists — skipping")
+                else:
+                    logger.error(f"selfie_status migration failed: {e}")
+                    raise
+
             logger.info("Database tables initialized successfully")
 
             async with SessionLocal() as session:
@@ -148,7 +160,7 @@ async def initialize_database():
                 await create_sumsub_user(session)
 
             logger.info("DB ready ✅ Starting API... CSV import will run in background")
-            asyncio.create_task(run_startup_jobs())
+            # asyncio.create_task(run_startup_jobs())
 
             return
         except OperationalError as e:
@@ -173,11 +185,12 @@ async def initialize_database():
     raise RuntimeError("Database initialization failed")
 
 
-async def run_startup_jobs() -> None:
-    await run_sumsub_csv_import()
+"""async def run_startup_jobs() -> None:
+    # await run_sumsub_csv_import()
     # await run_sumsub_sow_download_then_sync()
     # await run_sumsub_classification_sync_all()
     # await run_sumsub_applicant_dob_sync_all()
+"""
 
 
 @app.on_event("shutdown")

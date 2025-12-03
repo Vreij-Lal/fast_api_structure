@@ -3,6 +3,7 @@ from src.sql.constants.sumsub_applicants_constants import (
     COL_QUESTIONNAIRE_STATUS,
     COL_IDENTITY_VERIFICATION_STATUS,
     COL_PROOF_OF_RESIDENCE_STATUS,
+    COL_SELFIE_STATUS,
 )
 
 STEP_COLUMN_MAP: dict[str, str] = {
@@ -12,6 +13,13 @@ STEP_COLUMN_MAP: dict[str, str] = {
     "PROOF_OF_RESIDENCE": COL_PROOF_OF_RESIDENCE_STATUS,
 }
 
+STEP_COLUMN_MAP_SELFIE_VERSION: dict[str, str] = {
+    "PHONE_VERIFICATION": COL_PHONE_VERIFICATION_STATUS,
+    "QUESTIONNAIRE": COL_QUESTIONNAIRE_STATUS,
+    "IDENTITY": COL_IDENTITY_VERIFICATION_STATUS,
+    "PROOF_OF_RESIDENCE": COL_PROOF_OF_RESIDENCE_STATUS,
+    "SELFIE": COL_SELFIE_STATUS,
+}
 
 from src.users.models import UserResponse, UserCreateResponse
 from sqlalchemy.engine import RowMapping
