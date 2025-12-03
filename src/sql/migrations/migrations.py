@@ -227,3 +227,8 @@ alter_questionnaire_table_add_place_of_birth = f"""
 ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
 ADD COLUMN `{questionnaire.COL_PLACE_OF_BIRTH}` VARCHAR(255) NULL DEFAULT 'N/A';
 """
+
+alter_sumsub_applicants_selfie_status = f"""
+ALTER TABLE `{applicant.TABLE_SUMSUB_APPLICANTS}`
+ADD COLUMN `{applicant.COL_SELFIE_STATUS}` TEXT NULL;
+"""

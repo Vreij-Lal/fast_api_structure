@@ -10,6 +10,7 @@ from src.crm.service import (
     sync_user_sumsub_classification,
     sync_user_sumsub_applicant_dob,
     sync_user_place_of_birth,
+    sync_sumsub_user_selfie_version_step_statuses,
 )
 from src.utils.response_builder import make_response
 from src.decorators.superadmin_decorator import require_superadmin
@@ -195,4 +196,22 @@ async def sync_user_place_of_birth_endpoint(
         content=make_response(
             {}, 201, "User place_of_birth synced to CRM successfully."
         ),
+    )
+
+
+@router.post(
+    "/syncselfieusersteps",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_user_steps(userId: CrmUserSync, db: AsyncSession = Depends(get_db)):
+    result = await sync_sumsub_user_selfie_version_step_statuses(db, userId)
+    if result == "already":
+        return JSONResponse(
+            status_code=200,
+            content=make_response({}, 200, "User is already synced to CRM."),
+        )
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "User synced to CRM successfully."),
     )

@@ -32,6 +32,7 @@ from src.crm.service import (
     sync_applicant_sow_document_for_high_risk,
     sync_user_sumsub_classification_by_applicant_id,
     sync_user_sumsub_applicant_dob_by_applicant_id,
+    sync_sumsub_user_selfie_version_step_statuses_by_applicant_id,
 )
 from src.sumsub_applicants_sow_document.service import (
     download_sumsub_applicant_sow_document,
@@ -54,9 +55,11 @@ from src.app.constants import (
     SUMSUB_CRM_LEVELNAME,
     SUMSUB_DAMAN2025_LEVELNAME,
     SUMSUB_DAMAN2025_NO_OTP_LEVELNAME,
+    SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME,
+    SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME,
 )
 
-from src.app.mappings import STEP_COLUMN_MAP
+from src.app.mappings import STEP_COLUMN_MAP, STEP_COLUMN_MAP_SELFIE_VERSION
 from src.sql.constants.sumsub_applicants_constants import (
     COL_APPLICANT_ID,
     COL_EXTERNAL_USER_ID,
@@ -172,6 +175,23 @@ async def review_sumsub_applicant(
                 404,
             )
 
+        row = (
+            (
+                await session.execute(
+                    text(
+                        load_sql(
+                            "sumsub_applicants/fetch_sumsub_applicant_level_name_by_applicant_id.sql"
+                        )
+                    ),
+                    {"applicant_id": data.applicantId},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not row or not row.get("level_name"):
+            raise AppError("No Sumsub applicant found for this user.", 404)
+
         if not is_review_answer_green(data.reviewResult):
             labels = data.reviewResult.get("rejectLabels", [])
             reject_labels_str = concat_reject_labels(labels)
@@ -191,12 +211,31 @@ async def review_sumsub_applicant(
                 COL_IS_ACTIVE: True,
             }
 
-            for _, col_name in STEP_COLUMN_MAP.items():
-                params[col_name] = "GREEN"
+            if (
+                row["level_name"] == SUMSUB_DAMAN2025_LEVELNAME
+                or row["level_name"] == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+            ):
+                for _, col_name in STEP_COLUMN_MAP.items():
+                    params[col_name] = "GREEN"
+                stmt = text(
+                    load_sql("sumsub_applicants/update_sumsub_sow_applicant.sql")
+                )
+                await session.execute(stmt, params)
+                await session.commit()
 
-            stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
-            await session.execute(stmt, params)
-            await session.commit()
+            if (
+                row["level_name"] == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+                or row["level_name"] == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+            ):
+                for _, col_name in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+                    params[col_name] = "GREEN"
+                stmt = text(
+                    load_sql(
+                        "sumsub_applicants/update_sumsub_sow_applicant_selfie_version.sql"
+                    )
+                )
+                await session.execute(stmt, params)
+                await session.commit()
 
             logger.info(
                 "review_sumsub_applicant (SOW-level, non-GREEN): set all steps=GREEN, "
@@ -211,7 +250,7 @@ async def review_sumsub_applicant(
         token = settings.sumsub_app_token
         secret = settings.sumsub_secret
         path = SUMSUB_CHANGE_LEVEL_PATH.format(applicantId=data.applicantId)
-        qs = urlencode({"name": "Daman2025"})
+        qs = urlencode({"name": row["level_name"]})
         request_target = f"{path}?{qs}"
         url = f"{SUMSUB_BASE_URL}{request_target}"
 
@@ -286,12 +325,29 @@ async def review_sumsub_applicant(
             COL_IS_ACTIVE: True,
         }
 
-        for _, col_name in STEP_COLUMN_MAP.items():
-            params[col_name] = "GREEN"
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+        ):
+            for _, col_name in STEP_COLUMN_MAP.items():
+                params[col_name] = "GREEN"
+            stmt = text(load_sql("sumsub_applicants/update_sumsub_sow_applicant.sql"))
+            await session.execute(stmt, params)
+            await session.commit()
 
-        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
-        await session.execute(stmt, params)
-        await session.commit()
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+        ):
+            for _, col_name in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+                params[col_name] = "GREEN"
+            stmt = text(
+                load_sql(
+                    "sumsub_applicants/update_sumsub_sow_applicant_selfie_version.sql"
+                )
+            )
+            await session.execute(stmt, params)
+            await session.commit()
 
         await fetch_and_save_sumsub_sow_level_questionnaire(data.applicantId, session)
 
@@ -333,7 +389,21 @@ async def review_sumsub_applicant(
                 "review_sumsub_applicants_sow_level_document not found for applicant_id %s",
                 data.applicantId,
             )
-        await sync_sumsub_user_step_statuses_by_applicant_id(session, data.applicantId)
+
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+        ):
+            await sync_sumsub_user_step_statuses_by_applicant_id(
+                session, data.applicantId
+            )
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+        ):
+            await sync_sumsub_user_selfie_version_step_statuses_by_applicant_id(
+                session, data.applicantId
+            )
         return
 
     if (
@@ -356,6 +426,7 @@ async def review_sumsub_applicant(
                     COL_UPDATED_BY: user_id,
                     COL_IS_ACTIVE: True,
                     COL_REJECT_LABEL: NOT_APPLICABLE,
+                    COL_LEVEL_NAME: data.levelName,
                 }
                 for _, col_name in STEP_COLUMN_MAP.items():
                     params[col_name] = result_str if green else None
@@ -376,6 +447,7 @@ async def review_sumsub_applicant(
                     COL_UPDATED_AT: datetime.now(),
                     COL_UPDATED_BY: user_id,
                     COL_IS_ACTIVE: True,
+                    COL_LEVEL_NAME: data.levelName,
                 }
                 for _, col_name in STEP_COLUMN_MAP.items():
                     params[col_name] = result_str if green else None
@@ -398,6 +470,164 @@ async def review_sumsub_applicant(
                 )
                 try:
                     await sync_sumsub_user_step_statuses_by_applicant_id(
+                        session, data.applicantId
+                    )
+                except AppError as e:
+                    logger.error(
+                        "CRM steps sync (review) failed for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during CRM steps sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
+                logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+                questionnaire_status = step_statuses.get("questionnaire")
+
+                if (
+                    str(questionnaire_status).upper() == "GREEN"
+                ) and result_str.upper() == "GREEN":
+                    await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                    await sync_user_sumsub_classification_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    await sync_user_sumsub_applicant_dob_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    try:
+                        await sync_user_sumsub_questionnaire_by_applicant_id(
+                            session, data.applicantId
+                        )
+                    except AppError as e:
+                        logger.error(
+                            "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+                    try:
+                        await download_sumsub_applicant_sow_document(
+                            data.applicantId, session
+                        )
+                    except AppError as e:
+                        logger.error(
+                            "Download for applicant sow document skipped for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error downloading applicant sow document (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+                    try:
+
+                        res = await session.execute(
+                            text(
+                                "SELECT id FROM sumsub_questionnaire WHERE applicant_id = :applicant_id"
+                            ),
+                            {"applicant_id": data.applicantId},
+                        )
+                        row = res.first()
+                        if not row:
+                            raise AppError(
+                                f"No questionnaire found for applicant_id={data.applicantId}",
+                                404,
+                            )
+                        questionnaire_id = CrmUserSync(id=row.id)
+                        await sync_applicant_sow_document(session, questionnaire_id)
+                    except AppError as e:
+                        logger.error(
+                            "sow applicant document sync (review) skipped for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error during sow applicant document sync (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub steps after review: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub steps sync")
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant review")
+            raise
+    if (
+        data.levelName == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+        or data.levelName == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+    ):
+        try:
+            user_id = get_current_user_id()
+            green = is_review_answer_green(data.reviewResult)
+            stmt = text(
+                load_sql(
+                    "sumsub_applicants/update_sumsub_sow_applicant_selfie_version.sql"
+                )
+            )
+            result_str = "GREEN" if green else "RED"
+            if result_str == "GREEN":
+                params = {
+                    COL_APPLICANT_ID: data.applicantId,
+                    COL_EVENT_TYPE: data.type,
+                    COL_REVIEW_STATUS: data.reviewStatus,
+                    COL_REVIEW_RESULT: result_str,
+                    COL_CREATED_AT: data.created_at,
+                    COL_UPDATED_AT: datetime.now(),
+                    COL_UPDATED_BY: user_id,
+                    COL_IS_ACTIVE: True,
+                    COL_REJECT_LABEL: NOT_APPLICABLE,
+                }
+                for _, col_name in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+                    params[col_name] = result_str if green else None
+            else:
+                labels = data.reviewResult.get("rejectLabels", [])
+                reject_labels_str = concat_reject_labels(labels)
+                logger.debug(
+                    f"Reject labels for applicant {data.applicantId}: "
+                    f"{reject_labels_str}"
+                )
+                params = {
+                    COL_APPLICANT_ID: data.applicantId,
+                    COL_EVENT_TYPE: data.type,
+                    COL_REVIEW_STATUS: data.reviewStatus,
+                    COL_REVIEW_RESULT: result_str,
+                    COL_REJECT_LABEL: reject_labels_str,
+                    COL_CREATED_AT: data.created_at,
+                    COL_UPDATED_AT: datetime.now(),
+                    COL_UPDATED_BY: user_id,
+                    COL_IS_ACTIVE: True,
+                    COL_LEVEL_NAME: data.levelName,
+                }
+                for _, col_name in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+                    params[col_name] = result_str if green else None
+
+            await session.execute(stmt, params)
+            await session.commit()
+
+            try:
+                await sync_sumsub_user_reject_labels_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub reject labels: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub sync")
+
+            try:
+                step_statuses = await check_sumsub_applicant_selfie_version_steps(
+                    session, data.applicantId
+                )
+                try:
+                    await sync_sumsub_user_selfie_version_step_statuses_by_applicant_id(
                         session, data.applicantId
                     )
                 except AppError as e:
@@ -551,6 +781,83 @@ async def check_sumsub_applicant_steps(
         await session.commit()
 
         return {step.lower(): step_values[step] for step in STEP_COLUMN_MAP.keys()}
+
+    except httpx.RequestError:
+        logger.exception("HTTP error calling Sumsub")
+        raise AppError("Unable to reach Sumsub API", 502)
+    except SQLAlchemyError as e:
+        await session.rollback()
+        logger.exception("DB error saving Sumsub statuses")
+        raise
+
+
+async def check_sumsub_applicant_selfie_version_steps(
+    session: AsyncSession, applicant_id: str
+) -> Dict[str, Any]:
+    logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
+    try:
+        token = settings.sumsub_app_token
+        secret = settings.sumsub_secret
+
+        path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
+        url = f"{SUMSUB_BASE_URL}{path}"
+
+        ts = str(int(time.time()))
+        sig = hmac.new(
+            secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+        ).hexdigest()
+
+        headers = {
+            X_APP_TOKEN_HDR: token,
+            X_APP_ACCESS_TS_HDR: ts,
+            X_APP_ACCESS_SIG_HDR: sig,
+        }
+
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+
+        if resp.status_code != 200:
+            logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
+            raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
+
+        data = resp.json()
+
+        step_values: Dict[str, Union[str, None]] = {
+            step: None for step in STEP_COLUMN_MAP.keys()
+        }
+
+        for step in STEP_COLUMN_MAP_SELFIE_VERSION.keys():
+
+            step_data = dict(data.get(step) or {})
+            ans = step_data.get("reviewResult", {}).get("reviewAnswer")
+
+            if ans in ("GREEN", "RED"):
+                step_values[step] = ans
+            elif ans is None:
+                step_values[step] = "PENDING"
+            else:
+                step_values[step] = ans
+
+        stmt = text(
+            load_sql(
+                "sumsub_applicants/update_sumsub_applicant_selfie_version_steps.sql"
+            )
+        )
+        params = {
+            COL_APPLICANT_ID: applicant_id,
+            COL_UPDATED_AT: datetime.now(),
+            COL_UPDATED_BY: get_current_user_id(),
+        }
+        for step, col in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+            params[col] = step_values[step]
+
+        await session.execute(stmt, params)
+        await session.commit()
+
+        return {
+            step.lower(): step_values[step]
+            for step in STEP_COLUMN_MAP_SELFIE_VERSION.keys()
+        }
 
     except httpx.RequestError:
         logger.exception("HTTP error calling Sumsub")
@@ -922,29 +1229,84 @@ async def applicant_tag_changed(
             COL_IS_ACTIVE: True,
         }
 
-        for _, col_name in STEP_COLUMN_MAP.items():
-            params[col_name] = None
-
-        for key in (
-            "PHONE_VERIFICATION",
-            "QUESTIONNAIRE",
-            "IDENTITY",
-            "PROOF_OF_RESIDENCE",
-        ):
-            col = STEP_COLUMN_MAP.get(key)
-            if col:
-                params[col] = "GREEN"
-            else:
-                logger.warning("STEP_COLUMN_MAP missing expected key: %s", key)
-
-        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant.sql"))
-        await session.execute(stmt, params)
-        await session.commit()
-        logger.info(
-            "applicant_tag_changed: %s -> review_result='ON HOLD / SOW', "
-            "PHONE_VERIFICATION/QUESTIONNAIRE/IDENTITY/PROOF_OF_RESIDENCE='GREEN', reject_labels='GREEN'",
-            applicant_id,
+        row = (
+            (
+                await session.execute(
+                    text(
+                        load_sql(
+                            "fetch_sumsub_applicant_level_name_by_applicant_id.sql"
+                        )
+                    ),
+                    {"applicant_id": applicant_id},
+                )
+            )
+            .mappings()
+            .first()
         )
+        if not row or not row.get("level_name"):
+            raise AppError("No Sumsub applicant found for this user.", 404)
+
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+        ):
+            for _, col_name in STEP_COLUMN_MAP.items():
+                params[col_name] = None
+
+            for key in (
+                "PHONE_VERIFICATION",
+                "QUESTIONNAIRE",
+                "IDENTITY",
+                "PROOF_OF_RESIDENCE",
+            ):
+                col = STEP_COLUMN_MAP.get(key)
+                if col:
+                    params[col] = "GREEN"
+                else:
+                    logger.warning("STEP_COLUMN_MAP missing expected key: %s", key)
+                    stmt = text(
+                        load_sql("sumsub_applicants/update_sumsub_sow_applicant.sql")
+                    )
+            await session.execute(stmt, params)
+            await session.commit()
+            logger.info(
+                "applicant_tag_changed: %s -> review_result='ON HOLD / SOW', "
+                "PHONE_VERIFICATION/QUESTIONNAIRE/IDENTITY/PROOF_OF_RESIDENCE='GREEN', reject_labels='GREEN'",
+                applicant_id,
+            )
+
+        if (
+            row["level_name"] == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+            or row["level_name"] == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+        ):
+            for _, col_name in STEP_COLUMN_MAP_SELFIE_VERSION.items():
+                params[col_name] = None
+
+            for key in (
+                "PHONE_VERIFICATION",
+                "QUESTIONNAIRE",
+                "IDENTITY",
+                "PROOF_OF_RESIDENCE",
+                "SELFIE",
+            ):
+                col = STEP_COLUMN_MAP_SELFIE_VERSION.get(key)
+                if col:
+                    params[col] = "GREEN"
+                else:
+                    logger.warning("STEP_COLUMN_MAP missing expected key: %s", key)
+
+            stmt = text(
+                load_sql(
+                    "sumsub_applicants/update_sumsub_sow_applicant_selfie_version.sql"
+                )
+            )
+            await session.execute(stmt, params)
+            await session.commit()
+            logger.info(
+                "applicant_tag_changed: %s -> review_result='ON HOLD / SOW', "
+                "PHONE_VERIFICATION/QUESTIONNAIRE/IDENTITY/PROOF_OF_RESIDENCE='GREEN', reject_labels='GREEN'",
+                applicant_id,
+            )
 
         sow_stmt = text(load_sql("sow_level_applicants/insert_sow_level_applicant.sql"))
         await session.execute(
@@ -1041,7 +1403,20 @@ async def applicant_tag_changed(
             )
 
         try:
-            await sync_sumsub_user_step_statuses_by_applicant_id(session, applicant_id)
+            if (
+                row["level_name"] == SUMSUB_DAMAN2025_LEVELNAME
+                or row["level_name"] == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+            ):
+                await sync_sumsub_user_step_statuses_by_applicant_id(
+                    session, applicant_id
+                )
+            if (
+                row["level_name"] == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+                or row["level_name"] == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+            ):
+                await sync_sumsub_user_selfie_version_step_statuses_by_applicant_id(
+                    session, applicant_id
+                )
         except AppError as e:
             logger.error(
                 "applicant_tag_changed: CRM steps sync failed for %s: %s",
@@ -1068,15 +1443,13 @@ async def change_sumsub_applicant_level(
     session: AsyncSession, data: ApplicantLevelChanged
 ) -> None:
 
-    if (
-        data.previousLevelName == SUMSUB_CRM_LEVELNAME
-        and data.levelName == SUMSUB_DAMAN2025_LEVELNAME
+    # from DamanCRM to Daman2025 or  DamanCRM to Daman2025 - no otp
+    if data.previousLevelName == SUMSUB_CRM_LEVELNAME and (
+        data.levelName == SUMSUB_DAMAN2025_LEVELNAME
+        or data.levelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
     ):
 
         try:
-
-            green = is_review_answer_green(data.reviewResult)
-            result_str = "GREEN" if green else "RED"
 
             from types import SimpleNamespace
 
@@ -1093,34 +1466,28 @@ async def change_sumsub_applicant_level(
                 reviewStatus=data.reviewStatus,
             )
 
-            if result_str == "RED":
-                labels = data.reviewResult.get("rejectLabels", [])
-                reject_labels_str = concat_reject_labels(labels)
-                await create_sumsub_applicant_from_crm_to_daman2025(
-                    session,
-                    created_like,
-                    rev_res=result_str,
-                    reject_labels=reject_labels_str,
-                    commit=False,
-                )
-                await session.commit()
-                logger.info(
-                    "Applicant upserted successfully: %s",
-                    data.applicantId,
-                )
-            else:
-                await create_sumsub_applicant_from_crm_to_daman2025(
-                    session,
-                    created_like,
-                    rev_res=result_str,
-                    reject_labels=NOT_APPLICABLE,
-                    commit=False,
-                )
-                await session.commit()
-                logger.info(
-                    "Applicant upserted successfully: %s",
-                    data.applicantId,
-                )
+            rjct_lbls = await fetch_sumsub_applicant(data.applicantId)
+            labels = (
+                rjct_lbls.get("review", {})
+                .get("reviewResult", {})
+                .get("rejectLabels", [])
+            )
+            reject_labels_str = concat_reject_labels(labels)
+
+            result_str = await evaluate_sumsub_overall(data.applicantId, data.levelName)
+            await create_sumsub_applicant_from_crm_to_daman2025(
+                session,
+                created_like,
+                rev_res=result_str,
+                reject_labels=reject_labels_str,
+                commit=True,
+            )
+            await session.commit()
+            logger.info(
+                "Applicant upserted successfully: %s",
+                data.applicantId,
+            )
+
             try:
                 await sync_sumsub_user_reject_labels_by_applicant_id(
                     session, data.applicantId
@@ -1184,8 +1551,306 @@ async def change_sumsub_applicant_level(
                 logger.error(f"Failed to sync SumSub steps after review: {e}")
             except Exception:
                 logger.exception("Unexpected error during SumSub steps sync")
-
         except SQLAlchemyError as e:
             await session.rollback()
             logger.exception("Database error during applicant review")
             raise
+
+    # from Daman2025 or to Daman2025 - no otp
+    if (
+        data.previousLevelName == SUMSUB_DAMAN2025_LEVELNAME
+        and data.levelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+    ):
+        try:
+
+            from types import SimpleNamespace
+
+            created_like = SimpleNamespace(
+                applicantId=data.applicantId,
+                externalUserId=getattr(data, "externalUserId", None),
+                clientId=getattr(data, "clientId", None),
+                sandboxMode=getattr(data, "sandboxMode", None),
+                inspectionId=getattr(data, "inspectionId", None),
+                correlationId=getattr(data, "correlationId", None),
+                levelName=getattr(data, "levelName", None),
+                type=data.type,
+                created_at=data.created_at,
+                reviewStatus=data.reviewStatus,
+            )
+
+            rjct_lbls = await fetch_sumsub_applicant(data.applicantId)
+            labels = (
+                rjct_lbls.get("review", {})
+                .get("reviewResult", {})
+                .get("rejectLabels", [])
+            )
+            reject_labels_str = concat_reject_labels(labels)
+
+            result_str = await evaluate_sumsub_overall(data.applicantId, data.levelName)
+            await create_sumsub_applicant_from_crm_to_daman2025(
+                session,
+                created_like,
+                rev_res=result_str,
+                reject_labels=reject_labels_str,
+                commit=True,
+            )
+            await session.commit()
+            logger.info(
+                "Applicant upserted successfully: %s",
+                data.applicantId,
+            )
+
+            try:
+                await sync_sumsub_user_reject_labels_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub reject labels: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub sync")
+
+            try:
+                step_statuses = await check_sumsub_applicant_steps(
+                    session, data.applicantId
+                )
+
+                try:
+                    await sync_sumsub_user_step_statuses_by_applicant_id(
+                        session, data.applicantId
+                    )
+                except AppError as e:
+                    logger.error(
+                        "CRM steps sync (review) failed for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during CRM steps sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
+
+                logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+                questionnaire_status = step_statuses.get("questionnaire")
+
+                if (
+                    str(questionnaire_status).upper() == "GREEN"
+                ) and result_str.upper() == "GREEN":
+                    await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                    await sync_user_sumsub_classification_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    await sync_user_sumsub_applicant_dob_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    try:
+                        await sync_user_sumsub_questionnaire_by_applicant_id(
+                            session, data.applicantId
+                        )
+                    except AppError as e:
+                        logger.error(
+                            "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub steps after review: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub steps sync")
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant review")
+            raise
+
+    # Daman2025 - no otp to Daman2025
+    if (
+        data.previousLevelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+        and data.levelName == SUMSUB_DAMAN2025_LEVELNAME
+    ):
+        try:
+
+            from types import SimpleNamespace
+
+            created_like = SimpleNamespace(
+                applicantId=data.applicantId,
+                externalUserId=getattr(data, "externalUserId", None),
+                clientId=getattr(data, "clientId", None),
+                sandboxMode=getattr(data, "sandboxMode", None),
+                inspectionId=getattr(data, "inspectionId", None),
+                correlationId=getattr(data, "correlationId", None),
+                levelName=getattr(data, "levelName", None),
+                type=data.type,
+                created_at=data.created_at,
+                reviewStatus=data.reviewStatus,
+            )
+
+            rjct_lbls = await fetch_sumsub_applicant(data.applicantId)
+            labels = (
+                rjct_lbls.get("review", {})
+                .get("reviewResult", {})
+                .get("rejectLabels", [])
+            )
+            reject_labels_str = concat_reject_labels(labels)
+
+            result_str = await evaluate_sumsub_overall(data.applicantId, data.levelName)
+            await create_sumsub_applicant_from_crm_to_daman2025(
+                session,
+                created_like,
+                rev_res=result_str,
+                reject_labels=reject_labels_str,
+                commit=True,
+            )
+            await session.commit()
+            logger.info(
+                "Applicant upserted successfully: %s",
+                data.applicantId,
+            )
+
+            try:
+                await sync_sumsub_user_reject_labels_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub reject labels: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub sync")
+
+            try:
+                step_statuses = await check_sumsub_applicant_steps(
+                    session, data.applicantId
+                )
+
+                try:
+                    await sync_sumsub_user_step_statuses_by_applicant_id(
+                        session, data.applicantId
+                    )
+                except AppError as e:
+                    logger.error(
+                        "CRM steps sync (review) failed for applicant_id=%s: %s",
+                        data.applicantId,
+                        e,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unexpected error during CRM steps sync (review) for applicant_id=%s",
+                        data.applicantId,
+                    )
+
+                logger.debug(f"SumSub steps updated for applicant {data.applicantId}")
+                questionnaire_status = step_statuses.get("questionnaire")
+
+                if (
+                    str(questionnaire_status).upper() == "GREEN"
+                ) and result_str.upper() == "GREEN":
+                    await fetch_and_save_sumsub_questionnaire(data.applicantId, session)
+                    await sync_user_sumsub_classification_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    await sync_user_sumsub_applicant_dob_by_applicant_id(
+                        session, data.applicantId
+                    )
+                    try:
+                        await sync_user_sumsub_questionnaire_by_applicant_id(
+                            session, data.applicantId
+                        )
+                    except AppError as e:
+                        logger.error(
+                            "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
+                            data.applicantId,
+                            e,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Unexpected error during CRM questionnaire sync (review) for applicant_id=%s",
+                            data.applicantId,
+                        )
+
+            except AppError as e:
+                logger.error(f"Failed to sync SumSub steps after review: {e}")
+            except Exception:
+                logger.exception("Unexpected error during SumSub steps sync")
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant review")
+            raise
+
+
+async def fetch_sumsub_applicant(applicant_id: str) -> dict:
+    path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
+    url = f"{SUMSUB_BASE_URL}{path}"
+
+    token = settings.sumsub_app_token
+    secret = settings.sumsub_secret
+    ts = str(int(time.time()))
+    sig = hmac.new(
+        secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+    ).hexdigest()
+
+    headers = {
+        X_APP_TOKEN_HDR: token,
+        X_APP_ACCESS_TS_HDR: ts,
+        X_APP_ACCESS_SIG_HDR: sig,
+    }
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(url, headers=headers, timeout=SUMSUB_TIMEOUT)
+    if resp.status_code != 200:
+        raise AppError(
+            f"Sumsub returned {resp.status_code}: {resp.text}", resp.status_code
+        )
+    return resp.json()
+
+
+async def evaluate_sumsub_overall(applicant_id: str, levelname: str) -> str:
+
+    allow_phone_exception = levelname == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+
+    try:
+        token = settings.sumsub_app_token
+        secret = settings.sumsub_secret
+
+        path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
+        url = f"{SUMSUB_BASE_URL}{path}"
+
+        ts = str(int(time.time()))
+        sig = hmac.new(
+            secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
+        ).hexdigest()
+
+        headers = {
+            X_APP_TOKEN_HDR: token,
+            X_APP_ACCESS_TS_HDR: ts,
+            X_APP_ACCESS_SIG_HDR: sig,
+        }
+
+        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+            resp = await client.get(url, headers=headers)
+
+        if resp.status_code != 200:
+            logger.error(f"SumSub API error {resp.status_code}: {resp.text}")
+            raise AppError(f"Sumsub returned {resp.status_code}", resp.status_code)
+
+        data = resp.json()
+
+        for step in STEP_COLUMN_MAP.keys():
+            step_data = dict(data.get(step) or {})
+            ans = step_data.get("reviewResult", {}).get("reviewAnswer")
+
+            if ans not in ("GREEN", "RED"):
+                ans = "PENDING"
+
+            if allow_phone_exception and step == "PHONE_VERIFICATION":
+                continue
+            if ans != "GREEN":
+                return "RED"
+
+        return "GREEN"
+
+    except httpx.RequestError:
+        logger.exception("HTTP error calling Sumsub")
+        raise AppError("Unable to reach Sumsub API", 502)
