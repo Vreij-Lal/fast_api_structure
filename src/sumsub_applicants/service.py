@@ -1264,9 +1264,7 @@ async def applicant_tag_changed(
                     params[col] = "GREEN"
                 else:
                     logger.warning("STEP_COLUMN_MAP missing expected key: %s", key)
-                    stmt = text(
-                        load_sql("sumsub_applicants/update_sumsub_sow_applicant.sql")
-                    )
+            stmt = text(load_sql("sumsub_applicants/update_sumsub_sow_applicant.sql"))
             await session.execute(stmt, params)
             await session.commit()
             logger.info(
