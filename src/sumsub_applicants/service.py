@@ -1234,7 +1234,7 @@ async def applicant_tag_changed(
                 await session.execute(
                     text(
                         load_sql(
-                            "fetch_sumsub_applicant_level_name_by_applicant_id.sql"
+                            "sumsub_applicants/fetch_sumsub_applicant_level_name_by_applicant_id.sql"
                         )
                     ),
                     {"applicant_id": applicant_id},
