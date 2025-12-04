@@ -85,76 +85,158 @@ async def create_sumsub_applicant(
 ) -> None:
     user_id = get_current_user_id()
     logger.debug(f"Creating applicant with data: {data}")
-    try:
-        stmt = text(load_sql("sumsub_applicants/create_sumsub_applicant.sql"))
-        await session.execute(
-            stmt,
-            {
-                COL_APPLICANT_ID: data.applicantId,
-                COL_EXTERNAL_USER_ID: data.externalUserId,
-                COL_CLIENT_ID: data.clientId,
-                COL_SANDBOX_MODE: data.sandboxMode,
-                COL_INSPECTION_ID: data.inspectionId,
-                COL_CORRELATION_ID: data.correlationId,
-                COL_LEVEL_NAME: data.levelName,
-                COL_EVENT_TYPE: data.type,
-                COL_CREATED_AT: data.created_at,
-                COL_REVIEW_STATUS: data.reviewStatus,
-                COL_REVIEW_RESULT: None,
-                COL_CREATED_BY: user_id,
-                COL_UPDATED_AT: data.created_at,
-                COL_UPDATED_BY: user_id,
-                COL_IS_ACTIVE: True,
-                COL_REJECT_LABEL: NOT_APPLICABLE,
-            },
-        )
-        await session.commit()
-        logger.info(f"Applicant created successfully: {data.applicantId}")
 
+    if (
+        data.levelName == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
+        or data.levelName == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
+    ):
         try:
-            _ = await check_sumsub_applicant_steps(session, data.applicantId)
-        except Exception:
-            logger.exception(
-                "Failed to fetch initial Sumsub steps for applicant_id=%s",
-                data.applicantId,
+            stmt = text(load_sql("sumsub_applicants/create_sumsub_applicant.sql"))
+            await session.execute(
+                stmt,
+                {
+                    COL_APPLICANT_ID: data.applicantId,
+                    COL_EXTERNAL_USER_ID: data.externalUserId,
+                    COL_CLIENT_ID: data.clientId,
+                    COL_SANDBOX_MODE: data.sandboxMode,
+                    COL_INSPECTION_ID: data.inspectionId,
+                    COL_CORRELATION_ID: data.correlationId,
+                    COL_LEVEL_NAME: data.levelName,
+                    COL_EVENT_TYPE: data.type,
+                    COL_CREATED_AT: data.created_at,
+                    COL_REVIEW_STATUS: data.reviewStatus,
+                    COL_REVIEW_RESULT: None,
+                    COL_CREATED_BY: user_id,
+                    COL_UPDATED_AT: data.created_at,
+                    COL_UPDATED_BY: user_id,
+                    COL_IS_ACTIVE: True,
+                    COL_REJECT_LABEL: NOT_APPLICABLE,
+                },
             )
+            await session.commit()
+            logger.info(f"Applicant created successfully: {data.applicantId}")
 
+            try:
+                _ = await check_sumsub_applicant_selfie_version_steps(
+                    session, data.applicantId
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to fetch initial Sumsub steps for applicant_id=%s",
+                    data.applicantId,
+                )
+
+            try:
+                await sync_sumsub_user_selfie_version_step_statuses_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM steps sync (create) failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM steps sync (create) for applicant_id=%s",
+                    data.applicantId,
+                )
+
+            try:
+                await sync_user_sumsub_questionnaire_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM questionnaire sync (create) skipped/failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM questionnaire sync (create) for applicant_id=%s",
+                    data.applicantId,
+                )
+
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant creation")
+            raise
+
+    if (
+        data.levelName == SUMSUB_DAMAN2025_LEVELNAME
+        or data.levelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+    ):
         try:
-            await sync_sumsub_user_step_statuses_by_applicant_id(
-                session, data.applicantId
+            stmt = text(load_sql("sumsub_applicants/create_sumsub_applicant.sql"))
+            await session.execute(
+                stmt,
+                {
+                    COL_APPLICANT_ID: data.applicantId,
+                    COL_EXTERNAL_USER_ID: data.externalUserId,
+                    COL_CLIENT_ID: data.clientId,
+                    COL_SANDBOX_MODE: data.sandboxMode,
+                    COL_INSPECTION_ID: data.inspectionId,
+                    COL_CORRELATION_ID: data.correlationId,
+                    COL_LEVEL_NAME: data.levelName,
+                    COL_EVENT_TYPE: data.type,
+                    COL_CREATED_AT: data.created_at,
+                    COL_REVIEW_STATUS: data.reviewStatus,
+                    COL_REVIEW_RESULT: None,
+                    COL_CREATED_BY: user_id,
+                    COL_UPDATED_AT: data.created_at,
+                    COL_UPDATED_BY: user_id,
+                    COL_IS_ACTIVE: True,
+                    COL_REJECT_LABEL: NOT_APPLICABLE,
+                },
             )
-        except AppError as e:
-            logger.error(
-                "CRM steps sync (create) failed for applicant_id=%s: %s",
-                data.applicantId,
-                e,
-            )
-        except Exception:
-            logger.exception(
-                "Unexpected error during CRM steps sync (create) for applicant_id=%s",
-                data.applicantId,
-            )
+            await session.commit()
+            logger.info(f"Applicant created successfully: {data.applicantId}")
 
-        try:
-            await sync_user_sumsub_questionnaire_by_applicant_id(
-                session, data.applicantId
-            )
-        except AppError as e:
-            logger.error(
-                "CRM questionnaire sync (create) skipped/failed for applicant_id=%s: %s",
-                data.applicantId,
-                e,
-            )
-        except Exception:
-            logger.exception(
-                "Unexpected error during CRM questionnaire sync (create) for applicant_id=%s",
-                data.applicantId,
-            )
+            try:
+                _ = await check_sumsub_applicant_steps(session, data.applicantId)
+            except Exception:
+                logger.exception(
+                    "Failed to fetch initial Sumsub steps for applicant_id=%s",
+                    data.applicantId,
+                )
 
-    except SQLAlchemyError as e:
-        await session.rollback()
-        logger.exception("Database error during applicant creation")
-        raise
+            try:
+                await sync_sumsub_user_step_statuses_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM steps sync (create) failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM steps sync (create) for applicant_id=%s",
+                    data.applicantId,
+                )
+
+            try:
+                await sync_user_sumsub_questionnaire_by_applicant_id(
+                    session, data.applicantId
+                )
+            except AppError as e:
+                logger.error(
+                    "CRM questionnaire sync (create) skipped/failed for applicant_id=%s: %s",
+                    data.applicantId,
+                    e,
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error during CRM questionnaire sync (create) for applicant_id=%s",
+                    data.applicantId,
+                )
+
+        except SQLAlchemyError as e:
+            await session.rollback()
+            logger.exception("Database error during applicant creation")
+            raise
 
 
 async def review_sumsub_applicant(
