@@ -1889,9 +1889,7 @@ async def change_sumsub_applicant_level(
                 reviewStatus=data.reviewStatus,
             )
 
-            rjct_lbls = await fetch_sumsub_applicant(
-                data.applicantId
-            )
+            rjct_lbls = await fetch_sumsub_applicant(data.applicantId)
             labels = (
                 rjct_lbls.get("review", {})
                 .get("reviewResult", {})
@@ -1981,10 +1979,10 @@ async def change_sumsub_applicant_level(
             logger.exception("Database error during applicant review")
             raise
 
-    # from Daman2025 or to Daman2025 - no otp to Daman2025SelfieVersion or Daman2025 - No OTP with Selfie
+    # from Daman2025 or to Daman2025 - no otp to Daman2025SelfieVersion or Daman2025Selfieversion - No OTP with Selfie
     if (
-        data.levelName == SUMSUB_DAMAN2025_LEVELNAME
-        or data.levelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
+        data.previousLevelName == SUMSUB_DAMAN2025_LEVELNAME
+        or data.previousLevelName == SUMSUB_DAMAN2025_NO_OTP_LEVELNAME
     ) and (
         data.levelName == SUMSUB_DAMAN2025_SELFIE_VERSION_LEVELNAME
         or data.levelName == SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME
@@ -2006,9 +2004,7 @@ async def change_sumsub_applicant_level(
                 reviewStatus=data.reviewStatus,
             )
 
-            rjct_lbls = await fetch_sumsub_applicant(
-                data.applicantId
-            )
+            rjct_lbls = await fetch_sumsub_applicant(data.applicantId)
             labels = (
                 rjct_lbls.get("review", {})
                 .get("reviewResult", {})
