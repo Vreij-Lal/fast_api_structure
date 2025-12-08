@@ -1889,7 +1889,7 @@ async def change_sumsub_applicant_level(
                 reviewStatus=data.reviewStatus,
             )
 
-            rjct_lbls = await check_sumsub_applicant_selfie_version_steps(
+            rjct_lbls = await fetch_sumsub_applicant(
                 data.applicantId
             )
             labels = (
@@ -2006,7 +2006,7 @@ async def change_sumsub_applicant_level(
                 reviewStatus=data.reviewStatus,
             )
 
-            rjct_lbls = await check_sumsub_applicant_selfie_version_steps(
+            rjct_lbls = await fetch_sumsub_applicant(
                 data.applicantId
             )
             labels = (
