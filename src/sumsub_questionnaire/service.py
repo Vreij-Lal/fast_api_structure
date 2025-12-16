@@ -33,6 +33,38 @@ import src.sql.constants.sumsub_sow_level_questionnaire_constants as sowq
 from typing import Dict, Any, Optional
 import json
 
+from src.sql.constants.sumsub_questionnaire_constants import (
+    COL_APPLICANT_ID,
+    COL_RESIDENTIAL_ADDRESS,
+    COL_PEP_STATUS,
+    COL_EMPLOYMENT_STATUS,
+    COL_INDUSTRY,
+    COL_GROSS_ANNUAL_INCOME,
+    COL_NET_ASSET_VALUE,
+    COL_EXPECTED_INVESTMENT,
+    COL_SOURCE_OF_WEALTH,
+    COL_PROOF_SOW_URL,
+    COL_FX_KNOWLEDGE,
+    COL_NET_ASSETS_OVER_1_1M,
+    COL_ACCREDITED,
+    COL_EMPLOYEE_OF_LICENSED_BODY,
+    COL_CLASSIFIED_PROFESSIONAL,
+    COL_CLASSIFIED_ORDINARY,
+    COL_FX_CFD_KNOWLEDGE_LEVEL,
+    COL_CFD_TRADE_FREQUENCY,
+    COL_OCCUPATION_FINANCE_BACKGROUND,
+    COL_CFD_APPROPRIATE,
+    COL_CFD_INAPPROPRIATE,
+    COL_US_TAXPAYER,
+    COL_US_TIN,
+    COL_OTHER_COUNTRY_TAX,
+    COL_COUNTRY_OF_TAX_RESIDENCY,
+    COL_OTHER_COUNTRY_TAX_NUMBER,
+    COL_ACCOUNT_CURRENCY,
+    COL_CLIENT_DECLARATION_AGREE,
+    COL_PLACE_OF_BIRTH,
+)
+
 
 async def create_questionnaire(session: AsyncSession, data):
     now = datetime.now()
@@ -135,6 +167,7 @@ async def fetch_and_save_sumsub_questionnaire_for_reseted_applicant(
     return mapped
 
 
+'''
 async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncSession):
     try:
         check_stmt = text(
@@ -166,6 +199,117 @@ async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncS
 
     await create_questionnaire(session, model)
     return mapped
+'''
+
+
+async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncSession):
+
+    sumsub_data = await fetch_sumsub_applicant(applicant_id)
+    if not sumsub_data:
+        raise AppError("SumSub returned empty data", 400)
+
+    mapped = map_sumsub_to_questionnaire(sumsub_data)
+
+    try:
+        check_stmt = text(
+            """
+            SELECT *
+            FROM sumsub_questionnaire
+            WHERE applicant_id = :applicant_id
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        )
+        result = await session.execute(check_stmt, {"applicant_id": applicant_id})
+        existing = result.mappings().first()
+
+        if existing:
+
+            if questionnaire_data_matches(existing, mapped):
+                logger.info(
+                    f"Questionnaire data unchanged for applicant {applicant_id}, skipping insert"
+                )
+                return None
+            else:
+                logger.info(
+                    f"Questionnaire data changed for applicant {applicant_id}, inserting new version"
+                )
+
+    except SQLAlchemyError:
+        logger.exception(f"Error checking existing questionnaire for {applicant_id}")
+        raise
+
+    try:
+        model = QuestionnaireCreate(**mapped)
+    except ValidationError as ve:
+        raise ve
+
+    await create_questionnaire(session, model)
+    return mapped
+
+
+def questionnaire_data_matches(existing: dict, new_data: dict) -> bool:
+    fields_to_compare = [
+        COL_RESIDENTIAL_ADDRESS,
+        COL_PEP_STATUS,
+        COL_EMPLOYMENT_STATUS,
+        COL_INDUSTRY,
+        COL_GROSS_ANNUAL_INCOME,
+        COL_NET_ASSET_VALUE,
+        COL_EXPECTED_INVESTMENT,
+        COL_SOURCE_OF_WEALTH,
+        COL_PROOF_SOW_URL,
+        COL_FX_KNOWLEDGE,
+        COL_NET_ASSETS_OVER_1_1M,
+        COL_ACCREDITED,
+        COL_EMPLOYEE_OF_LICENSED_BODY,
+        COL_CLASSIFIED_PROFESSIONAL,
+        COL_CLASSIFIED_ORDINARY,
+        COL_FX_CFD_KNOWLEDGE_LEVEL,
+        COL_CFD_TRADE_FREQUENCY,
+        COL_OCCUPATION_FINANCE_BACKGROUND,
+        COL_CFD_APPROPRIATE,
+        COL_CFD_INAPPROPRIATE,
+        COL_US_TAXPAYER,
+        COL_US_TIN,
+        COL_OTHER_COUNTRY_TAX,
+        COL_COUNTRY_OF_TAX_RESIDENCY,
+        COL_OTHER_COUNTRY_TAX_NUMBER,
+        COL_ACCOUNT_CURRENCY,
+        COL_CLIENT_DECLARATION_AGREE,
+        COL_PLACE_OF_BIRTH,
+    ]
+
+    for field in fields_to_compare:
+        existing_value = existing.get(field)
+        new_value = new_data.get(field)
+        existing_normalized = normalize_value(existing_value)
+        new_normalized = normalize_value(new_value)
+
+        if existing_normalized != new_normalized:
+            logger.debug(
+                f"Field {field} changed: '{existing_normalized}' -> '{new_normalized}'"
+            )
+            return False
+
+    return True
+
+
+def normalize_value(value):
+    if value is None or value == "":
+        return None
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+
+    if isinstance(value, str):
+        value = value.strip()
+        if value == "":
+            return None
+
+    return value
 
 
 # BULK
