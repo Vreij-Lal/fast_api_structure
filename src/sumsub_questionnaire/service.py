@@ -3,6 +3,7 @@ import hmac
 import hashlib
 import time
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy import text
 from datetime import datetime
 from src.app.context import get_current_user_id
@@ -118,7 +119,10 @@ async def fetch_sumsub_applicant(applicant_id: str) -> dict:
     return resp.json()
 
 
-async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncSession):
+async def fetch_and_save_sumsub_questionnaire_for_reseted_applicant(
+    applicant_id: str, session: AsyncSession
+):
+
     sumsub_data = await fetch_sumsub_applicant(applicant_id)
     if not sumsub_data:
         raise AppError("SumSub returned empty data", 400)
@@ -127,6 +131,39 @@ async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncS
         model = QuestionnaireCreate(**mapped)
     except ValidationError as ve:
         raise ve
+    await create_questionnaire(session, model)
+    return mapped
+
+
+async def fetch_and_save_sumsub_questionnaire(applicant_id: str, session: AsyncSession):
+    try:
+        check_stmt = text(
+            """
+            SELECT id
+            FROM sumsub_questionnaire
+            WHERE applicant_id = :applicant_id
+            LIMIT 1
+            """
+        )
+        result = await session.execute(check_stmt, {"applicant_id": applicant_id})
+        existing = result.fetchone()
+        if existing:
+            logger.info(f"Questionnaire already exists for applicant {applicant_id}")
+            return None
+    except SQLAlchemyError:
+        logger.exception(f"Error checking existing questionnaire for {applicant_id}")
+        raise
+
+    sumsub_data = await fetch_sumsub_applicant(applicant_id)
+    if not sumsub_data:
+        raise AppError("SumSub returned empty data", 400)
+
+    mapped = map_sumsub_to_questionnaire(sumsub_data)
+    try:
+        model = QuestionnaireCreate(**mapped)
+    except ValidationError as ve:
+        raise ve
+
     await create_questionnaire(session, model)
     return mapped
 

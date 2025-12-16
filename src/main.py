@@ -33,6 +33,9 @@ from src.sql.migrations.migrations import (
     sumsub_sow_level_questionnaire_table,
     alter_questionnaire_table_add_place_of_birth,
     alter_sumsub_applicants_selfie_status,
+    alter_sumsub_applicants_table_is_in_reset,
+    alter_questionnaire_drop_fk_and_unique,
+    alter_questionnaire_add_non_unique_fk,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -42,6 +45,7 @@ from src.crm.service import (
     run_sumsub_classification_sync_all,
     run_sumsub_applicant_dob_sync_all,
 )
+import src.sql.constants.sumsub_questionnaire_constants as questionnaire
 
 os.makedirs("logs", exist_ok=True)
 
@@ -152,6 +156,94 @@ async def initialize_database():
                 else:
                     logger.error(f"selfie_status migration failed: {e}")
                     raise
+
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running is_in_reset migration…")
+                    await conn.execute(text(alter_sumsub_applicants_table_is_in_reset))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("is_in_reset already exists — skipping")
+                else:
+                    logger.error(f"is_in_reset migration failed: {e}")
+                    raise
+
+            try:
+                async with async_engine.begin() as conn:
+                    # Check UNIQUE index
+                    idx_result = await conn.execute(
+                        text(
+                            """
+                            SELECT 1
+                            FROM INFORMATION_SCHEMA.STATISTICS
+                            WHERE TABLE_SCHEMA = DATABASE()
+                            AND TABLE_NAME = :table
+                            AND INDEX_NAME = 'uq_questionnaire_applicant_id'
+                        """
+                        ),
+                        {"table": questionnaire.TABLE_QUESTIONNAIRE},
+                    )
+                    has_unique = idx_result.first() is not None
+
+                    # Check FK constraint
+                    fk_result = await conn.execute(
+                        text(
+                            """
+                            SELECT 1
+                            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+                            WHERE TABLE_SCHEMA = DATABASE()
+                            AND TABLE_NAME = :table
+                            AND CONSTRAINT_NAME = 'fk_questionnaire_applicant_id'
+                            AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+                        """
+                        ),
+                        {"table": questionnaire.TABLE_QUESTIONNAIRE},
+                    )
+                    has_fk = fk_result.first() is not None
+                if has_unique or has_fk:
+                    logger.info("Running questionnaire 1:1 → 1:N migration…")
+
+                    try:
+                        # Step 1: Drop old constraints if present
+                        async with async_engine.begin() as conn:
+                            try:
+                                await conn.execute(
+                                    text(alter_questionnaire_drop_fk_and_unique)
+                                )
+                            except SQLAlchemyError as e:
+                                # Safe ignore: already dropped
+                                if "check that column/key exists" in str(e).lower():
+                                    logger.info(
+                                        "FK / unique already removed — skipping drop"
+                                    )
+                                else:
+                                    raise
+
+                        # Step 2: Add non-unique FK
+                        async with async_engine.begin() as conn:
+                            try:
+                                await conn.execute(
+                                    text(alter_questionnaire_add_non_unique_fk)
+                                )
+                            except SQLAlchemyError as e:
+                                if "duplicate" in str(e).lower():
+                                    logger.info(
+                                        "Non-unique FK already exists — skipping add"
+                                    )
+                                else:
+                                    raise
+
+                        logger.info("questionnaire.applicant_id is now 1:N")
+
+                    except SQLAlchemyError as e:
+                        logger.error(f"questionnaire 1:N migration failed: {e}")
+                        raise
+
+                else:
+                    logger.info("questionnaire already 1:N — skipping migration")
+            except SQLAlchemyError as e:
+                logger.error(f"Failed checking questionnaire constraint state: {e}")
+                raise
 
             logger.info("Database tables initialized successfully")
 

@@ -232,3 +232,23 @@ alter_sumsub_applicants_selfie_status = f"""
 ALTER TABLE `{applicant.TABLE_SUMSUB_APPLICANTS}`
 ADD COLUMN `{applicant.COL_SELFIE_STATUS}` TEXT NULL;
 """
+
+alter_sumsub_applicants_table_is_in_reset = f"""
+ALTER TABLE {applicant.TABLE_SUMSUB_APPLICANTS}
+ADD COLUMN {applicant.COL_IS_IN_RESET}
+  TINYINT(1) NOT NULL DEFAULT 0;
+"""
+
+alter_questionnaire_drop_fk_and_unique = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+DROP FOREIGN KEY `fk_questionnaire_applicant_id`,
+DROP INDEX `uq_questionnaire_applicant_id`;
+"""
+alter_questionnaire_add_non_unique_fk = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+ADD INDEX `idx_questionnaire_applicant_id` (`{questionnaire.COL_APPLICANT_ID}`),
+ADD CONSTRAINT `fk_questionnaire_applicant_id`
+  FOREIGN KEY (`{questionnaire.COL_APPLICANT_ID}`)
+  REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+  ON DELETE CASCADE;
+"""

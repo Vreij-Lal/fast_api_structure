@@ -64,37 +64,4 @@ INSERT INTO sumsub_questionnaire (
     :created_at,
     :created_by,
     :is_active
-)
-ON DUPLICATE KEY UPDATE
-    residential_address = VALUES(residential_address),
-    pep_status = VALUES(pep_status),
-    employment_status = VALUES(employment_status),
-    industry = VALUES(industry),
-    gross_annual_income = VALUES(gross_annual_income),
-    net_asset_value = VALUES(net_asset_value),
-    expected_investment = VALUES(expected_investment),
-    source_of_wealth = VALUES(source_of_wealth),
-    proof_sow_url = VALUES(proof_sow_url),
-    fx_knowledge = VALUES(fx_knowledge),
-    net_assets_over_1_1m = VALUES(net_assets_over_1_1m),
-    accredited = VALUES(accredited),
-    employee_of_licensed_body = VALUES(employee_of_licensed_body),
-    classified_professional = VALUES(classified_professional),
-    classified_ordinary = VALUES(classified_ordinary),
-    fx_cfd_knowledge_level = VALUES(fx_cfd_knowledge_level),
-    cfd_trade_frequency = VALUES(cfd_trade_frequency),
-    occupation_finance_background = VALUES(occupation_finance_background),
-    cfd_appropriate = VALUES(cfd_appropriate),
-    cfd_inappropriate = VALUES(cfd_inappropriate),
-    us_taxpayer = VALUES(us_taxpayer),
-    us_tin = VALUES(us_tin),
-    other_country_tax = VALUES(other_country_tax),
-    country_of_tax_residency = VALUES(country_of_tax_residency),
-    other_country_tax_number = VALUES(other_country_tax_number),
-    account_currency = VALUES(account_currency),
-    client_declaration_agree = VALUES(client_declaration_agree),
-    place_of_birth = VALUES(place_of_birth),
-    updated_at = :updated_at,
-    updated_by = :updated_by,
-    is_active = VALUES(is_active)
-;
+);

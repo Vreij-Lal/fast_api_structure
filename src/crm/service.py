@@ -132,6 +132,7 @@ async def post_to_crm_questionnaire(body: dict[str, Any]) -> None:
         )
 
 
+"""
 async def sync_user_sumsub_questionnaire(
     session: AsyncSession, dto: CrmUserSync
 ) -> str:
@@ -219,6 +220,104 @@ async def sync_user_sumsub_questionnaire(
 
     try:
         await session.execute(text(SQL_UPDATE), {"id": row["questionnaire_id"]})
+        await session.commit()
+    except SQLAlchemyError:
+        await session.rollback()
+        logger.exception("DB update error")
+        raise AppError("Database error.", 500)
+
+    logger.info("User %s synced to CRM", q_pk)
+    return "new"
+"""
+
+
+async def sync_user_sumsub_questionnaire(
+    session: AsyncSession, dto: CrmUserSync
+) -> str:
+    q_pk: int = dto.id
+    logger.debug("Sync attempt for questionnaire.id=%s", q_pk)
+
+    try:
+        row = (await session.execute(text(SQL_FETCH), {"id": q_pk})).mappings().first()
+    except SQLAlchemyError:
+        logger.exception("Database read error")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No Sumsub questionnaire for this user.", 404)
+
+    try:
+        if _to_bool_for_checkbox(row.get("crm_sync")):
+            return "already"
+    except ValueError as e:
+        logger.exception("crm_sync parse error for questionnaire.id=%s: %s", q_pk, e)
+        raise AppError("Internal boolean parse error (crm_sync).", 500)
+
+    if (
+        str(row.get("review_result", "")).lower() != "green"
+        or str(row.get("questionnaire_status", "")).lower() != "green"
+    ):
+        raise AppError("User is not fully verified in Sumsub.", 400)
+
+    answers: List[Dict[str, Any]] = [
+        answer("residential_address", row.get("residential_address")),
+        answer("politically_exposed_person", row.get("pep_status"), chk=True),
+        answer("employment_status", row.get("employment_status")),
+        answer("industry", row.get("industry")),
+        answer("gross_annual_income", row.get("gross_annual_income")),
+        answer("net_asset_value", row.get("net_asset_value")),
+        answer("expected_investment", row.get("expected_investment")),
+        answer("source_of_wealth", row.get("source_of_wealth")),
+        answer("proof_of_source_of_wealth", row.get("proof_sow_url")),
+        answer(
+            "sufficient_knowledge_and_experience_in_FX_and_CFDs",
+            row.get("fx_knowledge"),
+            chk=True,
+        ),
+        answer("assets_over_1.1_million", row.get("net_assets_over_1_1m"), chk=True),
+        answer(
+            "approved_or_acredited_by_financial_authority",
+            row.get("accredited"),
+            chk=True,
+        ),
+        answer(
+            "employee_at_financial_institution",
+            row.get("employee_of_licensed_body"),
+            chk=True,
+        ),
+        answer(
+            "classified_as_profesional_investor",
+            row.get("classified_professional"),
+            chk=True,
+        ),
+        answer(
+            "classified_as_ordinary_client", row.get("classified_ordinary"), chk=True
+        ),
+        answer("us_resident_or_citizen", row.get("us_taxpayer"), chk=True),
+        answer("tin", row.get("us_tin")),
+        answer("tax_residency", row.get("other_country_tax"), chk=True),
+        answer("country_of_tax_residency", row.get("country_of_tax_residency")),
+        answer("other_country_tax_number", row.get("other_country_tax_number")),
+        answer("account_currency", row.get("account_currency")),
+        answer("client_declaration", row.get("client_declaration_agree"), chk=True),
+        answer("place_of_birth", row.get("place_of_birth")),
+    ]
+
+    ext_uid: str = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "configId": 50,
+        "sections": [{"title": "Sumsub Questionnaire", "answers": answers}],
+    }
+    await post_to_crm_questionnaire(body)
+
+    try:
+        await session.execute(text(SQL_UPDATE), {"id": q_pk})
         await session.commit()
     except SQLAlchemyError:
         await session.rollback()
@@ -551,6 +650,7 @@ async def sync_sumsub_user_step_statuses_by_applicant_id_bulk(
     return {"synced": synced, "failed": failed}
 
 
+"""
 async def sync_user_sumsub_questionnaire_by_applicant_id(
     session: AsyncSession, applicant_id: str
 ) -> str:
@@ -579,6 +679,64 @@ async def sync_user_sumsub_questionnaire_by_applicant_id(
     dto = CrmUserSync(id=int(row["id"]))
     logger.debug("Questionnaire sync via PK id=%s (applicant_id=%s)", dto.id, aid)
     return await sync_user_sumsub_questionnaire(session, dto)
+"""
+
+
+async def sync_user_sumsub_questionnaire_by_applicant_id(
+    session: AsyncSession, applicant_id: str
+) -> str:
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400)
+
+    try:
+        rows = (
+            (
+                await session.execute(
+                    text(
+                        """
+                        SELECT q.id
+                        FROM sumsub_questionnaire q
+                        JOIN sumsub_applicants a ON q.applicant_id = a.applicant_id
+                        WHERE a.applicant_id = :applicant_id
+                          AND a.is_active = 1
+                          AND q.is_active = 1
+                          AND (q.crm_sync = 0 OR q.crm_sync IS NULL)
+                        ORDER BY q.created_at ASC
+                        """
+                    ),
+                    {"applicant_id": aid},
+                )
+            )
+            .mappings()
+            .all()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error resolving applicant_id=%s", aid)
+        raise AppError("Database error.", 500)
+
+    if not rows:
+        logger.info("No unsynced questionnaires found for applicant_id=%s", aid)
+        return "already"
+
+    synced_count = 0
+    for row in rows:
+        questionnaire_id = int(row["id"])
+        dto = CrmUserSync(id=questionnaire_id)
+        logger.debug(
+            "Questionnaire sync via PK id=%s (applicant_id=%s)", questionnaire_id, aid
+        )
+
+        try:
+            result = await sync_user_sumsub_questionnaire(session, dto)
+            if result == "new":
+                synced_count += 1
+        except Exception as e:
+            logger.error("Failed to sync questionnaire id=%s: %s", questionnaire_id, e)
+            continue
+
+    logger.info("Synced %s questionnaire(s) for applicant_id=%s", synced_count, aid)
+    return "new" if synced_count > 0 else "already"
 
 
 async def sync_user_sumsub_questionnaire_by_applicant_id_bulk(
@@ -1406,10 +1564,14 @@ async def sync_user_sumsub_classification(
     FROM `{q_table}` q
     JOIN `{a_table}` a
       ON a.{a_applicant_id} = q.{q_applicant_id}
-    WHERE a.{a_id} = :applicant_pk
+    WHERE a.{a_applicant_id} = (
+        SELECT {a_applicant_id}
+        FROM `{a_table}`
+        WHERE {a_id} = :applicant_pk
+    )
       AND a.{a_is_active} = 1
       AND q.{q_is_active} = 1
-    ORDER BY COALESCE(q.{q_updated_at}, q.{q_created_at}) DESC
+    ORDER BY q.{q_created_at} DESC
     LIMIT 1;
     """.format(
         q_table=questionnaire.TABLE_QUESTIONNAIRE,

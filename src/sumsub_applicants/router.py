@@ -10,6 +10,7 @@ from src.sumsub_applicants.models import (
     SumsubApplicantInspectionIdUpdateRequest,
     ApplicantTagsChanged,
     ApplicantLevelChanged,
+    ApplicantReset,
 )
 from src.sumsub_applicants.service import (
     create_sumsub_applicant,
@@ -18,6 +19,7 @@ from src.sumsub_applicants.service import (
     update_sumsub_applicant_inspection_id,
     applicant_tag_changed,
     change_sumsub_applicant_level,
+    reset_sumsub_applicant,
 )
 from src.utils.response_builder import make_response
 from src.utils.response_models import GenericResponse
@@ -121,4 +123,32 @@ async def api_update_sumsub_applicant_inspection_id(
             200,
             "Inspection ID fetched from Sumsub and saved successfully.",
         ),
+    )
+
+
+@router.post(
+    "/reset",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_reset_sumsub_applicant(
+    data: ApplicantReset, db: AsyncSession = Depends(get_db)
+):
+    result = await reset_sumsub_applicant(
+        db,
+        data.applicantId,
+        data.levelName,
+        data.externalUserId,
+        data.clientId,
+        data.sandboxMode,
+        data.inspectionId,
+        data.correlationId,
+        data.type,
+        data.created_at,
+        data.reviewStatus,
+    )
+
+    return JSONResponse(
+        status_code=200,
+        content=make_response(result, 200, "Sumsub applicant reseted successfully."),
     )
