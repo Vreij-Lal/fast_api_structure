@@ -28,11 +28,9 @@ SELECT
   a.external_user_id,
   a.review_result,
   a.questionnaire_status
-FROM fastapi_db.sumsub_questionnaire AS q
-JOIN fastapi_db.sumsub_applicants AS a
+FROM sumsub_questionnaire AS q
+JOIN sumsub_applicants AS a
   ON a.applicant_id = q.applicant_id
 WHERE a.is_active = 1
   AND q.is_active = 1
-  AND (:id = q.id OR :id = a.id)
-ORDER BY (q.id = :id) DESC
-LIMIT 1;
+  AND q.id = :id;
