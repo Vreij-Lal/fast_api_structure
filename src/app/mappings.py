@@ -191,6 +191,7 @@ def to_bool(val: Any) -> bool:
 
 
 def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
+    """
     qdata = data.get("questionnaires", [{}])[0]
     sections = qdata.get("sections", {})
 
@@ -200,6 +201,17 @@ def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
         .get(key, {})
         .get("value")
     )
+    """
+    questionnaires = data.get("questionnaires", [])
+
+    def get(sec, key):
+        """Get value from any questionnaire that has it"""
+        for questionnaire in reversed(questionnaires):
+            sections = questionnaire.get("sections", {})
+            value = sections.get(sec, {}).get("items", {}).get(key, {}).get("value")
+            if value is not None:
+                return value
+        return None
 
     return {
         COL_APPLICANT_ID: data.get("id"),
