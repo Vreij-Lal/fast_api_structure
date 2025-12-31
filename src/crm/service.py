@@ -268,7 +268,6 @@ async def sync_user_sumsub_questionnaire(
         answer("net_asset_value", row.get("net_asset_value")),
         answer("expected_investment", row.get("expected_investment")),
         answer("source_of_wealth", row.get("source_of_wealth")),
-        answer("proof_of_source_of_wealth", row.get("proof_sow_url")),
         answer(
             "sufficient_knowledge_and_experience_in_FX_and_CFDs",
             row.get("fx_knowledge"),
@@ -293,6 +292,30 @@ async def sync_user_sumsub_questionnaire(
         answer(
             "classified_as_ordinary_client", row.get("classified_ordinary"), chk=True
         ),
+
+        answer(
+            "knowledge_experience_cfds_trading",
+            row.get("fx_cfd_knowledge_level")
+        ),
+        answer(
+            "cfd_transaction_frequency_past_three_years",
+            row.get("cfd_trade_frequency")
+        ),
+        answer(
+            "occupation_educational_background_financial_products",
+            row.get("occupation_finance_background")
+        ),
+        answer(
+            "cfd_products_suitable",
+            row.get("cfd_appropriate"),
+            chk=True
+        ),
+        answer(
+            "cfd_products_not_suitable",
+            row.get("cfd_inappropriate"),
+            chk=True
+        ),
+
         answer("us_resident_or_citizen", row.get("us_taxpayer"), chk=True),
         answer("tin", row.get("us_tin")),
         answer("tax_residency", row.get("other_country_tax"), chk=True),
@@ -2295,3 +2318,70 @@ async def sync_sumsub_user_selfie_version_step_statuses(
         raise AppError("CRM sync error.", 502)
 
     return "ok"
+
+async def run_sumsub_questionnaire_sync_all() -> None:
+
+    logger.info("🚀 Starting FORCE questionnaire sync (ALL records, no filters)...")
+    
+    try:
+        SQL_GET_ALL = """
+        SELECT id
+        FROM sumsub_questionnaire
+        ORDER BY id ASC
+        """
+        
+        async with SessionLocal() as session:
+            try:
+                result = await session.execute(text(SQL_GET_ALL))
+                all_ids = [row[0] for row in result.fetchall()]
+            except SQLAlchemyError:
+                logger.exception("Failed to fetch questionnaires")
+                return
+        
+        if not all_ids:
+            logger.info("✅ No questionnaires found in database")
+            return
+        
+        total_count = len(all_ids)
+        logger.info(f"📊 Found {total_count} questionnaires to force sync")
+        
+        synced = 0
+        failed = 0
+        errors = []
+        
+        for idx, q_id in enumerate(all_ids, 1):
+            async with SessionLocal() as session:
+                try:
+                    dto = CrmUserSync(id=q_id)
+                    await sync_user_sumsub_questionnaire(session, dto)
+                    synced += 1
+
+                    if idx % 10 == 0:
+                        logger.info(f"Progress: {idx}/{total_count} ({synced} synced, {failed} failed)")
+                        
+                except AppError as e:
+                    failed += 1
+                    errors.append({"questionnaire_id": q_id, "message": str(e)})
+                    logger.error("Failed questionnaire %s: %s", q_id, str(e))
+                    
+                except Exception as e:
+                    failed += 1
+                    errors.append({"questionnaire_id": q_id, "message": str(e)})
+                    logger.exception("Unexpected error questionnaire %s", q_id)
+        
+        logger.info(
+            f"✅ FORCE sync completed!\n"
+            f"   Total: {total_count}\n"
+            f"   Synced: {synced}\n"
+            f"   Failed: {failed}"
+        )
+        
+        if errors and len(errors) <= 20:
+            logger.warning(f"Errors: {errors}")
+        elif errors:
+            logger.warning(f"Total errors: {len(errors)} (first 20):")
+            for error in errors[:20]:
+                logger.warning(f"  - Q{error['questionnaire_id']}: {error['message']}")
+        
+    except Exception as e:
+        logger.exception("Fatal error in force questionnaire sync")
