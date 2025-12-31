@@ -44,6 +44,7 @@ from src.sumsub_csv_import.service import run_sumsub_csv_import
 from src.crm.service import (
     run_sumsub_classification_sync_all,
     run_sumsub_applicant_dob_sync_all,
+    run_sumsub_questionnaire_sync_all
 )
 import src.sql.constants.sumsub_questionnaire_constants as questionnaire
 
@@ -251,8 +252,8 @@ async def initialize_database():
                 await create_superadmin(session)
                 await create_sumsub_user(session)
 
-            logger.info("DB ready ✅ Starting API... CSV import will run in background")
-            # asyncio.create_task(run_startup_jobs())
+            logger.info("DB ready ✅ Running background workers if any available")
+            #asyncio.create_task(run_startup_jobs())
 
             return
         except OperationalError as e:
@@ -276,13 +277,14 @@ async def initialize_database():
     logger.error("Failed to initialize database after multiple retries")
     raise RuntimeError("Database initialization failed")
 
-
-"""async def run_startup_jobs() -> None:
+'''
+async def run_startup_jobs() -> None:
     # await run_sumsub_csv_import()
     # await run_sumsub_sow_download_then_sync()
     # await run_sumsub_classification_sync_all()
     # await run_sumsub_applicant_dob_sync_all()
-"""
+    # await run_sumsub_questionnaire_sync_all
+'''
 
 
 @app.on_event("shutdown")
