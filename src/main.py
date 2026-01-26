@@ -284,6 +284,7 @@ async def run_startup_jobs() -> None:
     # await run_sumsub_classification_sync_all()
     # await run_sumsub_applicant_dob_sync_all()
     # await run_sumsub_questionnaire_sync_all()
+    # await run_sumsub_place_of_birth_sync_all()
 '''
 
 @app.on_event("shutdown")
