@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-
+ 
 from src.logger import logger
 from src.crm.models import CrmUserSync
 from src.app.config import settings
@@ -160,6 +160,23 @@ async def sync_user_sumsub_questionnaire(
     ):
         raise AppError("User is not fully verified in Sumsub.", 400)
 
+    has_suitability_assessment = (
+        row.get("fx_cfd_knowledge_level") is not None
+        and row.get("cfd_trade_frequency") is not None
+        and row.get("occupation_finance_background") is not None
+    )
+
+    if not has_suitability_assessment:
+        logger.warning(
+            "Questionnaire %s: Suitability Assessment incomplete. "
+            "fx_cfd_knowledge_level=%s, cfd_trade_frequency=%s, occupation_finance_background=%s. "
+            "Skipping entire Suitability Assessment section in sync.",
+            q_pk,
+            row.get("fx_cfd_knowledge_level"),
+            row.get("cfd_trade_frequency"),
+            row.get("occupation_finance_background")
+        )
+
     answers: List[Dict[str, Any]] = [
         answer("residential_address", row.get("residential_address")),
         answer("politically_exposed_person", row.get("pep_status"), chk=True),
@@ -193,30 +210,35 @@ async def sync_user_sumsub_questionnaire(
         answer(
             "classified_as_ordinary_client", row.get("classified_ordinary"), chk=True
         ),
+    ]
 
-        answer(
-            "knowledge_experience_cfds_trading",
-            row.get("fx_cfd_knowledge_level")
-        ),
-        answer(
-            "cfd_transaction_frequency_past_three_years",
-            row.get("cfd_trade_frequency")
-        ),
-        answer(
-            "occupation_educational_background_financial_products",
-            row.get("occupation_finance_background")
-        ),
-        answer(
-            "cfd_products_suitable",
-            row.get("cfd_appropriate"),
-            chk=True
-        ),
-        answer(
-            "cfd_products_not_suitable",
-            row.get("cfd_inappropriate"),
-            chk=True
-        ),
+    if has_suitability_assessment:
+        answers.extend([
+            answer(
+                "knowledge_experience_cfds_trading",
+                row.get("fx_cfd_knowledge_level")
+            ),
+            answer(
+                "cfd_transaction_frequency_past_three_years",
+                row.get("cfd_trade_frequency")
+            ),
+            answer(
+                "occupation_educational_background_financial_products",
+                row.get("occupation_finance_background")
+            ),
+            answer(
+                "cfd_products_suitable",
+                row.get("cfd_appropriate"),
+                chk=True
+            ),
+            answer(
+                "cfd_products_not_suitable",
+                row.get("cfd_inappropriate"),
+                chk=True
+            ),
+        ])
 
+    answers.extend([
         answer("us_resident_or_citizen", row.get("us_taxpayer"), chk=True),
         answer("tin", row.get("us_tin")),
         answer("tax_residency", row.get("other_country_tax"), chk=True),
@@ -225,7 +247,7 @@ async def sync_user_sumsub_questionnaire(
         answer("account_currency", row.get("account_currency")),
         answer("client_declaration", row.get("client_declaration_agree"), chk=True),
         answer("place_of_birth", row.get("place_of_birth")),
-    ]
+    ])
 
     ext_uid: str = row.get("external_user_id") or ""
     try:
@@ -233,11 +255,23 @@ async def sync_user_sumsub_questionnaire(
     except ValueError:
         raise AppError("Malformed external_user_id.", 500)
 
-    body = {
+    config_id_val = None
+    
+    if has_suitability_assessment:
+        config_id_val = 56
+        body = {
         "user": crm_user_int,
-        "configId": 50,
-        "sections": [{"title": "Sumsub Questionnaire", "answers": answers}],
+        "configId": config_id_val,
+        "sections": [{"title": "Sumsub Questionnaire With Suitability", "answers": answers}],
     }
+    else:
+        config_id_val = 50
+        body = {
+            "user": crm_user_int,
+            "configId": config_id_val,
+            "sections": [{"title": "Sumsub Questionnaire", "answers": answers}],
+        }
+
     await post_to_crm_questionnaire(body)
 
     try:
@@ -2053,6 +2087,104 @@ async def sync_user_place_of_birth(session: AsyncSession, dto: CrmUserSync) -> s
     )
     return "ok"
 
+async def sync_user_place_of_birth_by_applicant_id(
+    session: AsyncSession,
+    applicant_id: str,
+) -> str:
+
+    applicant_id = applicant_id.strip()
+
+    logger.debug(
+        "CRM place_of_birth sync attempt for SumSub applicant_id=%s",
+        applicant_id,
+    )
+
+    SQL = """
+    SELECT
+        q.{q_id}               AS questionnaire_id,
+        q.{q_applicant_id}     AS questionnaire_applicant_id,
+        a.{a_external_user_id} AS external_user_id,
+        q.{q_place_of_birth}   AS place_of_birth
+    FROM `{q_table}` q
+    JOIN `{a_table}` a
+      ON a.{a_applicant_id} = q.{q_applicant_id}
+    WHERE a.{a_applicant_id} = :applicant_id
+      AND a.{a_is_active} = 1
+      AND q.{q_is_active} = 1
+    ORDER BY COALESCE(q.{q_updated_at}, q.{q_created_at}) DESC
+    LIMIT 1;
+    """.format(
+        q_table=questionnaire.TABLE_QUESTIONNAIRE,
+        q_id=questionnaire.COL_ID,
+        q_applicant_id=questionnaire.COL_APPLICANT_ID,
+        q_place_of_birth=questionnaire.COL_PLACE_OF_BIRTH,
+        q_created_at=questionnaire.COL_CREATED_AT,
+        q_updated_at=questionnaire.COL_UPDATED_AT,
+        q_is_active=questionnaire.COL_IS_ACTIVE,
+        a_table=applicant.TABLE_SUMSUB_APPLICANTS,
+        a_applicant_id=applicant.COL_APPLICANT_ID,
+        a_external_user_id=applicant.COL_EXTERNAL_USER_ID,
+        a_is_active=applicant.COL_IS_ACTIVE,
+    )
+
+    try:
+        row = (
+            (await session.execute(text(SQL), {"applicant_id": applicant_id}))
+            .mappings()
+            .first()
+        )
+
+    except SQLAlchemyError:
+        logger.exception("Database read error (place_of_birth)")
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError(
+            "No active SumSub questionnaire for this applicant_id.",
+            404,
+        )
+
+    logger.debug(
+        "SQL row (by applicant_id): q.id=%s applicant_id=%s",
+        row.get("questionnaire_id"),
+        row.get("questionnaire_applicant_id"),
+    )
+
+    pob_raw = row.get("place_of_birth")
+    place_of_birth = (str(pob_raw).strip() if pob_raw is not None else "") or "N/A"
+    ext_uid = row.get("external_user_id") or ""
+
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+
+    except (ValueError, AttributeError):
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "customFields": {
+            CUSTOM_PLACE_OF_BIRTH_FIELD: place_of_birth,
+        },
+    }
+
+    logger.debug(
+        "CRM place_of_birth sync body for applicant_id=%s (q.id=%s): %s",
+        applicant_id,
+        row.get("questionnaire_id"),
+        body,
+    )
+
+    await post_to_crm_update_user(body)
+
+    logger.info(
+        "User %s place_of_birth ('%s') synced to CRM (applicant_id=%s, q.id=%s)",
+        crm_user_int,
+        place_of_birth,
+        applicant_id,
+        row.get("questionnaire_id"),
+    )
+
+    return "ok"
 
 async def run_sumsub_place_of_birth_sync_all() -> dict:
 
@@ -2269,7 +2401,8 @@ async def run_sumsub_questionnaire_sync_all() -> None:
                     failed += 1
                     errors.append({"questionnaire_id": q_id, "message": str(e)})
                     logger.exception("Unexpected error questionnaire %s", q_id)
-        
+            if idx < total_count:
+                await asyncio.sleep(1)
         logger.info(
             f"✅ FORCE sync completed!\n"
             f"   Total: {total_count}\n"
