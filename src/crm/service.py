@@ -2064,10 +2064,15 @@ async def sync_user_place_of_birth(session: AsyncSession, dto: CrmUserSync) -> s
 
         raise AppError("Malformed external_user_id.", 500)
 
-    body = {
-        "user": crm_user_int,
-        "customFields": {CUSTOM_PLACE_OF_BIRTH_FIELD: place_of_birth},
-    }
+    if place_of_birth == "N/A":
+        return "ok"
+    else:
+        alpha_2_POB = alpha3_to_alpha2(place_of_birth)
+        body = {
+            "user": crm_user_int,
+            "countryOfBirth": alpha_2_POB
+        }
+
 
     logger.debug(
         "CRM place_of_birth sync body for applicants.id=%s (q.id=%s): %s",
@@ -2160,12 +2165,14 @@ async def sync_user_place_of_birth_by_applicant_id(
     except (ValueError, AttributeError):
         raise AppError("Malformed external_user_id.", 500)
 
-    body = {
-        "user": crm_user_int,
-        "customFields": {
-            CUSTOM_PLACE_OF_BIRTH_FIELD: place_of_birth,
-        },
-    }
+    if place_of_birth == "N/A":
+        return "ok"
+    else:
+        alpha_2_POB = alpha3_to_alpha2(place_of_birth)
+        body = {
+            "user": crm_user_int,
+            "countryOfBirth": alpha_2_POB
+        }
 
     logger.debug(
         "CRM place_of_birth sync body for applicant_id=%s (q.id=%s): %s",
@@ -2419,3 +2426,65 @@ async def run_sumsub_questionnaire_sync_all() -> None:
         
     except Exception as e:
         logger.exception("Fatal error in force questionnaire sync")
+
+def alpha3_to_alpha2(alpha3_code):
+    """
+    Convert ISO 3166-1 alpha-3 country code to alpha-2 code.
+    
+    """
+    
+    alpha3_to_alpha2_mapping = {
+        'AFG': 'AF', 'ALA': 'AX', 'ALB': 'AL', 'DZA': 'DZ', 'ASM': 'AS',
+        'AND': 'AD', 'AGO': 'AO', 'AIA': 'AI', 'ATA': 'AQ', 'ATG': 'AG',
+        'ARG': 'AR', 'ARM': 'AM', 'ABW': 'AW', 'AUS': 'AU', 'AUT': 'AT',
+        'AZE': 'AZ', 'BHS': 'BS', 'BHR': 'BH', 'BGD': 'BD', 'BRB': 'BB',
+        'BLR': 'BY', 'BEL': 'BE', 'BLZ': 'BZ', 'BEN': 'BJ', 'BMU': 'BM',
+        'BTN': 'BT', 'BOL': 'BO', 'BIH': 'BA', 'BWA': 'BW', 'BVT': 'BV',
+        'BRA': 'BR', 'IOT': 'IO', 'VGB': 'VG', 'BRN': 'BN', 'BGR': 'BG',
+        'BFA': 'BF', 'BDI': 'BI', 'KHM': 'KH', 'CMR': 'CM', 'CAN': 'CA',
+        'CPV': 'CV', 'BES': 'BQ', 'CYM': 'KY', 'CAF': 'CF', 'TCD': 'TD',
+        'CHL': 'CL', 'CHN': 'CN', 'CXR': 'CX', 'CCK': 'CC', 'COL': 'CO',
+        'COM': 'KM', 'COG': 'CG', 'COD': 'CD', 'COK': 'CK', 'CRI': 'CR',
+        'CIV': 'CI', 'HRV': 'HR', 'CUB': 'CU', 'CUW': 'CW', 'CYP': 'CY',
+        'CZE': 'CZ', 'DNK': 'DK', 'DJI': 'DJ', 'DMA': 'DM', 'DOM': 'DO',
+        'ECU': 'EC', 'EGY': 'EG', 'SLV': 'SV', 'GNQ': 'GQ', 'ERI': 'ER',
+        'EST': 'EE', 'SWZ': 'SZ', 'ETH': 'ET', 'FLK': 'FK', 'FRO': 'FO',
+        'FJI': 'FJ', 'FIN': 'FI', 'FRA': 'FR', 'GUF': 'GF', 'PYF': 'PF',
+        'ATF': 'TF', 'GAB': 'GA', 'GMB': 'GM', 'GEO': 'GE', 'DEU': 'DE',
+        'GHA': 'GH', 'GIB': 'GI', 'GRC': 'GR', 'GRL': 'GL', 'GRD': 'GD',
+        'GLP': 'GP', 'GUM': 'GU', 'GTM': 'GT', 'GGY': 'GG', 'GIN': 'GN',
+        'GNB': 'GW', 'GUY': 'GY', 'HTI': 'HT', 'HMD': 'HM', 'HND': 'HN',
+        'HKG': 'HK', 'HUN': 'HU', 'ISL': 'IS', 'IND': 'IN', 'IDN': 'ID',
+        'IRN': 'IR', 'IRQ': 'IQ', 'IRL': 'IE', 'IMN': 'IM', 'ISR': 'IL',
+        'ITA': 'IT', 'JAM': 'JM', 'JPN': 'JP', 'JEY': 'JE', 'JOR': 'JO',
+        'KAZ': 'KZ', 'KEN': 'KE', 'KIR': 'KI', 'KWT': 'KW', 'KGZ': 'KG',
+        'LAO': 'LA', 'LVA': 'LV', 'LBN': 'LB', 'LSO': 'LS', 'LBR': 'LR',
+        'LBY': 'LY', 'LIE': 'LI', 'LTU': 'LT', 'LUX': 'LU', 'MAC': 'MO',
+        'MDG': 'MG', 'MWI': 'MW', 'MYS': 'MY', 'MDV': 'MV', 'MLI': 'ML',
+        'MLT': 'MT', 'MHL': 'MH', 'MTQ': 'MQ', 'MRT': 'MR', 'MUS': 'MU',
+        'MYT': 'YT', 'MEX': 'MX', 'FSM': 'FM', 'MDA': 'MD', 'MCO': 'MC',
+        'MNG': 'MN', 'MNE': 'ME', 'MSR': 'MS', 'MAR': 'MA', 'MOZ': 'MZ',
+        'MMR': 'MM', 'NAM': 'NA', 'NRU': 'NR', 'NPL': 'NP', 'NLD': 'NL',
+        'NCL': 'NC', 'NZL': 'NZ', 'NIC': 'NI', 'NER': 'NE', 'NGA': 'NG',
+        'NIU': 'NU', 'NFK': 'NF', 'PRK': 'KP', 'MKD': 'MK', 'MNP': 'MP',
+        'NOR': 'NO', 'OMN': 'OM', 'PAK': 'PK', 'PLW': 'PW', 'PSE': 'PS',
+        'PAN': 'PA', 'PNG': 'PG', 'PRY': 'PY', 'PER': 'PE', 'PHL': 'PH',
+        'PCN': 'PN', 'POL': 'PL', 'PRT': 'PT', 'PRI': 'PR', 'QAT': 'QA',
+        'REU': 'RE', 'ROU': 'RO', 'RUS': 'RU', 'RWA': 'RW', 'WSM': 'WS',
+        'SMR': 'SM', 'STP': 'ST', 'SAU': 'SA', 'SEN': 'SN', 'SRB': 'RS',
+        'SYC': 'SC', 'SLE': 'SL', 'SGP': 'SG', 'SXM': 'SX', 'SVK': 'SK',
+        'SVN': 'SI', 'SLB': 'SB', 'SOM': 'SO', 'ZAF': 'ZA', 'KOR': 'KR',
+        'SSD': 'SS', 'ESP': 'ES', 'LKA': 'LK', 'BLM': 'BL', 'SHN': 'SH',
+        'KNA': 'KN', 'LCA': 'LC', 'MAF': 'MF', 'SPM': 'PM', 'VCT': 'VC',
+        'SDN': 'SD', 'SUR': 'SR', 'SJM': 'SJ', 'SWE': 'SE', 'CHE': 'CH',
+        'SYR': 'SY', 'TWN': 'TW', 'TJK': 'TJ', 'TZA': 'TZ', 'THA': 'TH',
+        'TLS': 'TL', 'TGO': 'TG', 'TKL': 'TK', 'TON': 'TO', 'TTO': 'TT',
+        'TUN': 'TN', 'TUR': 'TR', 'TKM': 'TM', 'TCA': 'TC', 'TUV': 'TV',
+        'UMI': 'UM', 'VIR': 'VI', 'UGA': 'UG', 'UKR': 'UA', 'ARE': 'AE',
+        'GBR': 'GB', 'USA': 'US', 'URY': 'UY', 'UZB': 'UZ', 'VUT': 'VU',
+        'VAT': 'VA', 'VEN': 'VE', 'VNM': 'VN', 'WLF': 'WF', 'ESH': 'EH',
+        'YEM': 'YE', 'ZMB': 'ZM', 'ZWE': 'ZW'
+    }
+    
+    alpha3_code = alpha3_code.upper().strip() if alpha3_code else None
+    return alpha3_to_alpha2_mapping.get(alpha3_code)
