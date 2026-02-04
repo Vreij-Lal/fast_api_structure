@@ -1601,6 +1601,7 @@ async def change_sumsub_applicant_level(
                         await sync_user_sumsub_questionnaire_by_applicant_id(
                             session, data.applicantId
                         )
+                        await sync_user_place_of_birth_by_applicant_id(session, data.applicantId)
                     except AppError as e:
                         logger.error(
                             "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
@@ -1713,6 +1714,7 @@ async def change_sumsub_applicant_level(
                         await sync_user_sumsub_questionnaire_by_applicant_id(
                             session, data.applicantId
                         )
+                        await sync_user_place_of_birth_by_applicant_id(session, data.applicantId)
                     except AppError as e:
                         logger.error(
                             "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
@@ -1825,6 +1827,7 @@ async def change_sumsub_applicant_level(
                         await sync_user_sumsub_questionnaire_by_applicant_id(
                             session, data.applicantId
                         )
+                        await sync_user_place_of_birth_by_applicant_id(session, data.applicantId)
                     except AppError as e:
                         logger.error(
                             "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
@@ -1940,6 +1943,7 @@ async def change_sumsub_applicant_level(
                         await sync_user_sumsub_questionnaire_by_applicant_id(
                             session, data.applicantId
                         )
+                        await sync_user_place_of_birth_by_applicant_id(session, data.applicantId)
                     except AppError as e:
                         logger.error(
                             "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
@@ -2055,6 +2059,7 @@ async def change_sumsub_applicant_level(
                         await sync_user_sumsub_questionnaire_by_applicant_id(
                             session, data.applicantId
                         )
+                        await sync_user_place_of_birth_by_applicant_id(session, data.applicantId)
                     except AppError as e:
                         logger.error(
                             "CRM questionnaire sync (review) skipped/failed for applicant_id=%s: %s",
