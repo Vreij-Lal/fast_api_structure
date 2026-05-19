@@ -1,4 +1,4 @@
-SUMSUB_BASE_URL = "https://api.sumsub.com"
+SUMSUB_BASE_URL = "https://api.uae.sumsub.com"
 REQUIRED_DOCS_STATUS_PATH = "/resources/applicants/{applicant_id}/requiredIdDocsStatus"
 SUMSUB_APPLICANT_RESOURCES_PATH = "/resources/applicants/{applicant_id}/one"
 SUMSUB_IMAGE_DOCUMENT_PATH = "/resources/inspections/{inspectionId}/resources/{imageId}"
