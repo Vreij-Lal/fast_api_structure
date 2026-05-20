@@ -48,13 +48,14 @@ from src.crm.service import (
     run_sumsub_place_of_birth_sync_all
 )
 import src.sql.constants.sumsub_questionnaire_constants as questionnaire
-
+from src.middlewares.sumsub_credentials import SumsubCredentialsMiddleware
 os.makedirs("logs", exist_ok=True)
 
 app = FastAPI(root_path="/api")
 
 app.add_middleware(BlockMaliciousPayloadMiddleware)
-app.add_middleware(RateLimiterMiddleware, max_requests=10, period=60)
+app.add_middleware(RateLimiterMiddleware, max_requests=50, period=60)
+app.add_middleware(SumsubCredentialsMiddleware)
 
 app.include_router(sumsub_applicants_router)
 app.include_router(users_router)

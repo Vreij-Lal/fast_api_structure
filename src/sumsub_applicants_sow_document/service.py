@@ -27,7 +27,7 @@ from src.logger import logger
 from src.utils.exceptions import AppError
 from src.app.context import get_current_user_id
 from src.database.core import load_sql, SessionLocal
-
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 
 _IMAGE_SAVE_DIR = os.path.join("/app", "sumsub_SOW_document_downloads")
 os.makedirs(_IMAGE_SAVE_DIR, exist_ok=True)
@@ -147,10 +147,11 @@ async def download_sumsub_applicant_sow_document(
     path = SUMSUB_IMAGE_DOCUMENT_PATH.format(
         inspectionId=inspection_id, imageId=proof_sow_url
     )
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     ts = str(int(time.time()))
     signature_base = ts + "GET" + path
     sig = hmac.new(secret.encode(), signature_base.encode(), hashlib.sha256).hexdigest()
@@ -482,15 +483,15 @@ async def run_sumsub_sow_download_batch(session: AsyncSession) -> Dict[str, int]
         path = SUMSUB_IMAGE_DOCUMENT_PATH.format(
             inspectionId=inspection_id, imageId=proof_sow_url
         )
-        url = f"{SUMSUB_BASE_URL}{path}"
-
+        url = f"{sumsub_base_url.get()}{path}"
+        
         ts = str(int(time.time()))
         signature_base = ts + "GET" + path
         sig = hmac.new(
-            settings.sumsub_secret.encode(), signature_base.encode(), hashlib.sha256
+            sumsub_secret.get().encode(), signature_base.encode(), hashlib.sha256
         ).hexdigest()
         headers = {
-            X_APP_TOKEN_HDR: settings.sumsub_app_token,
+            X_APP_TOKEN_HDR: sumsub_token.get(),
             X_APP_ACCESS_TS_HDR: ts,
             X_APP_ACCESS_SIG_HDR: sig,
         }

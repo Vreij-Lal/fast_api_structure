@@ -2,7 +2,7 @@ from src.app.config import settings
 from datetime import datetime
 import time, hmac, hashlib
 import httpx
-
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 from typing import Any, Dict, Union, Sequence, List, Optional
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -332,12 +332,12 @@ async def review_sumsub_applicant(
 
         from urllib.parse import urlencode
 
-        token = settings.sumsub_app_token
-        secret = settings.sumsub_secret
+        token = sumsub_token.get()
+        secret = sumsub_secret.get()
         path = SUMSUB_CHANGE_LEVEL_PATH.format(applicantId=data.applicantId)
         qs = urlencode({"name": row["level_name"]})
         request_target = f"{path}?{qs}"
-        url = f"{SUMSUB_BASE_URL}{request_target}"
+        url = f"{sumsub_base_url.get()}{request_target}"
 
         ts = str(int(time.time()))
         sig_base = ts + "POST" + request_target
@@ -787,11 +787,11 @@ async def check_sumsub_applicant_steps(
 ) -> Dict[str, Any]:
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
-        token = settings.sumsub_app_token
-        secret = settings.sumsub_secret
+        token = sumsub_token.get()
+        secret = sumsub_secret.get()
 
         path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
-        url = f"{SUMSUB_BASE_URL}{path}"
+        url = f"{sumsub_base_url.get()}{path}"
 
         ts = str(int(time.time()))
         sig = hmac.new(
@@ -857,11 +857,11 @@ async def check_sumsub_applicant_selfie_version_steps(
 ) -> Dict[str, Any]:
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
-        token = settings.sumsub_app_token
-        secret = settings.sumsub_secret
+        token = sumsub_token.get()
+        secret = sumsub_secret.get()
 
         path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
-        url = f"{SUMSUB_BASE_URL}{path}"
+        url = f"{sumsub_base_url.get()}{path}"
 
         ts = str(int(time.time()))
         sig = hmac.new(
@@ -1001,11 +1001,11 @@ async def check_sumsub_applicant_steps_bulk(
 
     logger.info(f"Fetching Sumsub statuses for applicant {applicant_id}")
     try:
-        token = settings.sumsub_app_token
-        secret = settings.sumsub_secret
+        token = sumsub_token.get()
+        secret = sumsub_secret.get()
 
         path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
-        url = f"{SUMSUB_BASE_URL}{path}"
+        url = f"{sumsub_base_url.get()}{path}"
         ts = str(int(time.time()))
         sig = hmac.new(
             secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
@@ -1089,10 +1089,11 @@ async def update_sumsub_applicant_inspection_id(
     session: AsyncSession, applicant_id: str
 ) -> str:
     logger.info("Refreshing inspectionId for applicant_id=%s", applicant_id)
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+
+    url = f"{sumsub_base_url.get()}{path}"
 
     ts = str(int(time.time()))
     sig = hmac.new(
@@ -1221,10 +1222,10 @@ async def applicant_tag_changed(
         logger.error("applicant_tag_changed: missing applicantId in payload: %s", data)
         return
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
     ts = str(int(time.time()))
     sig = hmac.new(
@@ -2199,10 +2200,10 @@ async def change_sumsub_applicant_level(
 
 async def fetch_sumsub_applicant(applicant_id: str) -> dict:
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     ts = str(int(time.time()))
     sig = hmac.new(
         secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
@@ -2236,11 +2237,12 @@ async def evaluate_sumsub_overall(applicant_id: str, levelname: str) -> str:
         allow_phone_exception = True
 
     try:
-        token = settings.sumsub_app_token
-        secret = settings.sumsub_secret
+        token = sumsub_token.get()
+        secret = sumsub_secret.get()
 
         path = REQUIRED_DOCS_STATUS_PATH.format(applicant_id=applicant_id)
-        url = f"{SUMSUB_BASE_URL}{path}"
+        url = f"{sumsub_base_url.get()}{path}"
+
 
         ts = str(int(time.time()))
         sig = hmac.new(

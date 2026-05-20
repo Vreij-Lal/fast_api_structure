@@ -32,7 +32,7 @@ from src.app.constants import (
 import src.sql.constants.sumsub_sow_level_questionnaire_constants as sowq
 from typing import Dict, Any, Optional
 import json
-
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 from src.sql.constants.sumsub_questionnaire_constants import (
     COL_APPLICANT_ID,
     COL_RESIDENTIAL_ADDRESS,
@@ -128,10 +128,11 @@ async def create_questionnaire(session: AsyncSession, data):
 
 async def fetch_sumsub_applicant(applicant_id: str) -> dict:
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     ts = str(int(time.time()))
     sig = hmac.new(
         secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
@@ -414,10 +415,10 @@ async def fetch_and_save_sumsub_sow_level_questionnaire(
 
 async def _fetch_sumsub_applicant(applicant_id: str) -> dict:
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     ts = str(int(time.time()))
     sig = hmac.new(
         secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256

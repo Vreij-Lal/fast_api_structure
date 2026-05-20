@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
- 
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 from src.logger import logger
 from src.crm.models import CrmUserSync
 from src.app.config import settings
@@ -1724,10 +1724,10 @@ from src.app.constants import (
 
 async def fetch_sumsub_applicant(applicant_id: str) -> dict:
     path = SUMSUB_APPLICANT_RESOURCES_PATH.format(applicant_id=applicant_id)
-    url = f"{SUMSUB_BASE_URL}{path}"
+    url = f"{sumsub_base_url.get()}{path}"
 
-    token = settings.sumsub_app_token
-    secret = settings.sumsub_secret
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     ts = str(int(time.time()))
     sig = hmac.new(
         secret.encode(), (ts + "GET" + path).encode(), hashlib.sha256
