@@ -22,7 +22,7 @@ from src.app.context import get_current_user_id
 from src.database.core import load_sql
 from src.app.config import settings
 import json
-
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 _IMAGE_SAVE_DIR = os.path.join("/app", "sow_level_document_downloads")
 os.makedirs(_IMAGE_SAVE_DIR, exist_ok=True)
 
@@ -140,16 +140,15 @@ async def download_sow_level_documents(
     downloaded_paths = []
     now = datetime.now()
     user_id = get_current_user_id()
-    secret = settings.sumsub_secret
-    token = settings.sumsub_app_token
-
+    token = sumsub_token.get()
+    secret = sumsub_secret.get()
     for idx, doc_id in enumerate(attach_vals, 1):
         if not doc_id:
             logger.warning("Skipping empty doc_id for applicant_id=%s", aid)
             continue
 
         doc_path = f"/resources/inspections/{inspection_id}/resources/{doc_id}"
-        url_doc = f"{SUMSUB_BASE_URL}{doc_path}"
+        url_doc = f"{sumsub_base_url.get()}{doc_path}"
         ts = str(int(time.time()))
         sig_base = ts + "GET" + doc_path
         sig = hmac.new(secret.encode(), sig_base.encode(), hashlib.sha256).hexdigest()

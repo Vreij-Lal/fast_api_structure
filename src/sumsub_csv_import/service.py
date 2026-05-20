@@ -27,7 +27,7 @@ from src.crm.service import (
     sync_sumsub_user_step_statuses_by_applicant_id_bulk,
     sync_user_sumsub_questionnaire_by_applicant_id_bulk,
 )
-
+from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 
 def _ensure_no_applicants_stats_csv(root: Path | None = None) -> None:
 
