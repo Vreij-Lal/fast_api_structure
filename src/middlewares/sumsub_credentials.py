@@ -7,9 +7,8 @@ from src.app.sumsub_context import sumsub_token, sumsub_secret, sumsub_base_url
 
 class SumsubCredentialsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        body = await request.body()
-
         try:
+            body = await request.body()
             payload = json.loads(body)
             client_id = payload.get("clientId", "")
         except Exception:
@@ -23,9 +22,5 @@ class SumsubCredentialsMiddleware(BaseHTTPMiddleware):
             sumsub_token.set(settings.daman_securities_sumsub_app_token)
             sumsub_secret.set(settings.daman_securities_sumsub_secret)
             sumsub_base_url.set("https://api.sumsub.com")
-
-        async def receive():
-            return {"type": "http.request", "body": body}
-        request._receive = receive
 
         return await call_next(request)
