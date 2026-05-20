@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     algorithm: str
     password_pepper: str
     fx_back_office_token: str
-
+    daman_markets_sumsub_secret: str
+    daman_markets_sumsub_app_token: str
+    daman_securities_sumsub_secret: str
+    daman_securities_sumsub_app_token: str
 
 settings = Settings()
