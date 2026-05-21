@@ -2527,6 +2527,7 @@ async def change_applicant_reset_state(
 
     try:
         stmt = text("sumsub_applicants/update_sumsub_applicant_reset_state.sql")
+        stmt = text(load_sql("sumsub_applicants/update_sumsub_applicant_reset_state.sql"))
         await session.execute(
             stmt,
             {
