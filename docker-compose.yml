@@ -6,7 +6,8 @@ services:
     container_name: fastapi
     restart: always
     env_file:
-      - C:/daman_audits/.env
+      - C:/Users/DMAdmin/daman_audits/.env
+      #- C:/daman_audits/.env
     volumes:
       - C:/Users/DMAdmin/daman_audits/fastapi/logs:/app/logs
       - F:/CRM_documents/sumsub_SOW_document_downloads:/app/sumsub_SOW_document_downloads
