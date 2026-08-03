@@ -49,6 +49,7 @@ TIMEOUT = 10.0
 ALLOWED_TYPES = {"text", "checkbox", "country", "date"}
 
 SQL_FETCH = load_sql("sumsub_questionnaire/fetch_sumsub_questionnaire.sql")
+SQL_FETCH_LATEST_PEP = load_sql("sumsub_questionnaire/fetch_latest_pep_by_applicant_id.sql")
 SQL_UPDATE = load_sql("sumsub_questionnaire/mark_sumsub_questionnaire_synced.sql")
 
 SQL_FETCH_REJECTION = load_sql(
@@ -244,6 +245,22 @@ async def sync_user_sumsub_questionnaire(
         answer("tax_residency", row.get("other_country_tax"), chk=True),
         answer("country_of_tax_residency", row.get("country_of_tax_residency")),
         answer("other_country_tax_number", row.get("other_country_tax_number")),
+        answer("hold_other_nationalities", row.get("hold_other_nationalities"), chk=True),
+        answer("other_nationality", row.get("other_nationality")),
+        answer("hold_additional_nationalities", row.get("hold_additional_nationalities"), chk=True),
+        answer("additional_nationality", row.get("additional_nationality")),
+        answer("us_tin_fatca", row.get("us_tin_fatca")),
+        answer("holds_tax_residency", row.get("holds_tax_residency"), chk=True),
+        answer("country_of_tax_residency_primary", row.get("country_of_tax_residency_primary")),
+        answer("has_tin", row.get("has_tin"), chk=True),
+        answer("no_tin_reason", row.get("no_tin_reason")),
+        answer("no_tin_explanation", row.get("no_tin_explanation")),
+        answer("has_other_tax_country", row.get("has_other_tax_country"), chk=True),
+        answer("has_tin_other_country", row.get("has_tin_other_country"), chk=True),
+        answer("other_country_tin", row.get("other_country_tin")),
+        answer("no_tin_other_reason", row.get("no_tin_other_reason")),
+        answer("no_tin_other_explanation", row.get("no_tin_other_explanation")),
+        answer("tax_residency_declaration_agree", row.get("tax_residency_declaration_agree"), chk=True),
         answer("account_currency", row.get("account_currency")),
         answer("client_declaration", row.get("client_declaration_agree"), chk=True),
         answer("place_of_birth", row.get("place_of_birth")),
@@ -2488,3 +2505,72 @@ def alpha3_to_alpha2(alpha3_code):
     
     alpha3_code = alpha3_code.upper().strip() if alpha3_code else None
     return alpha3_to_alpha2_mapping.get(alpha3_code)
+
+
+def _pep_to_bool(raw: Any) -> Optional[bool]:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ("yes", "1", "true", "y"):
+        return True
+    if s in ("no", "2", "false", "n"):
+        return False
+    return None
+
+
+async def sync_user_pep_status(session: AsyncSession, applicant_id: str) -> str:
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400)
+
+    try:
+        row = (
+            (await session.execute(text(SQL_FETCH_LATEST_PEP), {"applicant_id": aid}))
+            .mappings()
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.exception("Database read error resolving applicant_id=%s", aid)
+        raise AppError("Database error.", 500)
+
+    if not row:
+        raise AppError("No Sumsub questionnaire found for this applicant.", 404)
+
+    pep_value = _pep_to_bool(row.get("pep_status")) is True
+
+    ext_uid: str = row.get("external_user_id") or ""
+    try:
+        crm_user_int = int(ext_uid.split(":")[-1])
+    except ValueError:
+        raise AppError("Malformed external_user_id.", 500)
+
+    body = {
+        "user": crm_user_int,
+        "pep": pep_value,
+    }
+
+    logger.debug("CRM /rest/users/update BODY = %s", body)
+    await post_to_crm_update_user(body)
+
+    logger.info(
+        "Applicant %s PEP=%s (questionnaire.id=%s) synced to CRM",
+        aid,
+        pep_value,
+        row.get("questionnaire_id"),
+    )
+    return "new"
+
+async def sync_user_pep_status_safe(session: AsyncSession, applicant_id: str) -> str:
+    try:
+        return await sync_user_pep_status(session, applicant_id)
+    except AppError as e:
+        if e.status_code in (400, 404):
+            logger.info(
+                "PEP sync skipped for applicant_id=%s: %s",
+                applicant_id,
+                getattr(e, "_original_message", e.message),
+            )
+            return "skip"
+        raise
