@@ -20,6 +20,15 @@ from src.sumsub_applicants_sow_level_document.router import (
 from src.sumsub_applicants_sow_document.router import (
     router as sumsub_applicants_sow_document,
 )
+from src.sumsub_applicants_document.router import (
+    router as sumsub_applicants_document_router,
+)
+from src.sumsub_applicants_tax_statement_document.router import (
+    router as sumsub_applicants_tax_statement_document_router,
+)
+from src.sumsub_applicants_tax_statement_document.service import (
+    run_sumsub_tax_statement_download_then_sync,
+)
 from src.app.config import settings
 from src.app.error_handlers import register_exception_handlers
 from src.sql.migrations.migrations import (
@@ -36,6 +45,12 @@ from src.sql.migrations.migrations import (
     alter_sumsub_applicants_table_is_in_reset,
     alter_questionnaire_drop_fk_and_unique,
     alter_questionnaire_add_non_unique_fk,
+    alter_questionnaire_add_nationality_fields,
+    alter_questionnaire_add_tax_fields,
+    sumsub_applicants_document_table,
+    alter_questionnaire_add_fatca_fields,
+    alter_questionnaire_add_tax_statement_field,
+    sumsub_applicants_tax_statement_document_table,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -64,6 +79,8 @@ app.include_router(crm_router)
 app.include_router(csv_import_router)
 app.include_router(sumsub_applicants_sow_document)
 app.include_router(sow_level_document_router)
+app.include_router(sumsub_applicants_document_router)
+app.include_router(sumsub_applicants_tax_statement_document_router)
 
 register_exception_handlers(app)
 
@@ -124,6 +141,8 @@ async def initialize_database():
                 await conn.execute(text(sow_level_applicants_table))
                 await conn.execute(text(sumsub_applicants_sow_level_document_table))
                 await conn.execute(text(sumsub_sow_level_questionnaire_table))
+                await conn.execute(text(sumsub_applicants_document_table))
+                await conn.execute(text(sumsub_applicants_tax_statement_document_table))
 
             try:
                 async with async_engine.begin() as conn:
@@ -170,7 +189,47 @@ async def initialize_database():
                 else:
                     logger.error(f"is_in_reset migration failed: {e}")
                     raise
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running nationality_fields migration…")
+                    await conn.execute(text(alter_questionnaire_add_nationality_fields))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("nationality_fields already exist — skipping")
+                else:
+                    logger.error(f"nationality_fields migration failed: {e}")
+                    raise
 
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running tax_fields migration…")
+                    await conn.execute(text(alter_questionnaire_add_tax_fields))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("tax_fields already exist — skipping")
+                else:
+                    logger.error(f"tax_fields migration failed: {e}")
+                    raise
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running fatca_fields migration…")
+                    await conn.execute(text(alter_questionnaire_add_fatca_fields))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("fatca_fields already exist — skipping")
+                else:
+                    logger.error(f"fatca_fields migration failed: {e}")
+                    raise
+            try:
+                async with async_engine.begin() as conn:
+                    logger.info("Running tax_statement_field migration…")
+                    await conn.execute(text(alter_questionnaire_add_tax_statement_field))
+            except SQLAlchemyError as e:
+                if "duplicate column name" in str(e).lower():
+                    logger.info("tax_statement_field already exists — skipping")
+                else:
+                    logger.error(f"tax_statement_field migration failed: {e}")
+                    raise
             try:
                 async with async_engine.begin() as conn:
                     # Check UNIQUE index
@@ -287,6 +346,7 @@ async def initialize_database():
     # await run_sumsub_applicant_dob_sync_all()
     # await run_sumsub_questionnaire_sync_all()
     # await run_sumsub_place_of_birth_sync_all()
+    # await run_sumsub_tax_statement_download_then_sync()
 
 
 @app.on_event("shutdown")

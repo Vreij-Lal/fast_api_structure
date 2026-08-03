@@ -91,6 +91,23 @@ from src.sql.constants.sumsub_questionnaire_constants import (
     COL_ACCOUNT_CURRENCY,
     COL_CLIENT_DECLARATION_AGREE,
     COL_PLACE_OF_BIRTH,
+    COL_HOLD_OTHER_NATIONALITIES,
+    COL_OTHER_NATIONALITY,
+    COL_HOLD_ADDITIONAL_NATIONALITIES,
+    COL_ADDITIONAL_NATIONALITY,
+    COL_COUNTRY_OF_TAX_RESIDENCY_PRIMARY,
+    COL_HAS_TIN,
+    COL_NO_TIN_REASON,
+    COL_NO_TIN_EXPLANATION,
+    COL_HAS_OTHER_TAX_COUNTRY,
+    COL_HAS_TIN_OTHER_COUNTRY,
+    COL_OTHER_COUNTRY_TIN,
+    COL_NO_TIN_OTHER_REASON,
+    COL_NO_TIN_OTHER_EXPLANATION,
+    COL_TAX_RESIDENCY_DECLARATION_AGREE,
+    COL_HOLDS_TAX_RESIDENCY,
+    COL_US_TIN_FATCA,
+    COL_TAX_STATEMENT_URL,
 )
 
 
@@ -128,6 +145,8 @@ def sumsub_value_to_label(field: str, value: Any) -> Any:
             "18": "Government or Public Sector",
             "19": "Education",
             "20": "Homemaker",
+            "21": "Media",
+            "22": "Oil & Gas Extraction/Trading Activities",
         }.get(str(value), value)
     if field in ("individualgrossannualincome", "netAssetValue", "expectedinveatment"):
         return {
@@ -160,6 +179,26 @@ def sumsub_value_to_label(field: str, value: Any) -> Any:
         return {"1": "Yes", "2": "No"}.get(str(value), value)
     if field == "othercountrytax":
         return {"1": "Yes", "2": "No"}.get(str(value), value)
+    if field in (
+        "doYouHoldAnyOtherNat",
+        "doYouHoldAnyOtherAdd",
+        "doYouHaveTin",
+        "doYouHaveAnyOtherCou",
+        "doYouHaveTinForOther",
+        "areYouAUsCitizenOrRe",
+        "doYouHoldTaxResidenc",
+    ):
+        return {"1": "Yes", "2": "No"}.get(str(value), value)
+    if field in ("specifyReasonOfNotHa", "specifyReasonO_v3tp6"):
+        return {
+            "1": (
+                "The country/jurisdiction where Account Holder is tax "
+                "resident does not issue a TIN or TIN equivalent to its "
+                "residents."
+            ),
+            "2": "The Account Holder is otherwise unable to obtain a TIN or TIN equivalent",
+            "3": "No TIN is required",
+        }.get(str(value), value)
 
     if field == "individualsufficentfxknowloedge":
         return {
@@ -286,7 +325,9 @@ def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
             get("individualappropriatenesstest", "cdfinappropriate")
         ),
         COL_US_TAXPAYER: sumsub_value_to_label(
-            "individualustaxpayer", get("individualtaxinfo", "individualustaxpayer")
+            "areYouAUsCitizenOrRe",
+            get("individualtaxinfo", "areYouAUsCitizenOrRe")
+            or get("individualtaxinfo", "individualustaxpayer"),
         ),
         COL_US_TIN: get("individualtaxinfo", "individualustin"),
         COL_OTHER_COUNTRY_TAX: sumsub_value_to_label(
@@ -304,4 +345,48 @@ def map_sumsub_to_questionnaire(data: dict) -> Dict[str, Any]:
             get("individualdeclaration", "clientdecalrationagree")
         ),
         COL_PLACE_OF_BIRTH: get("personalinformation", "place_of_birth"),
+        COL_HOLD_OTHER_NATIONALITIES: sumsub_value_to_label(
+            "doYouHoldAnyOtherNat",
+            get("personalinformation", "doYouHoldAnyOtherNat"),
+        ),
+        COL_OTHER_NATIONALITY: get("personalinformation", "question5"),
+        COL_HOLD_ADDITIONAL_NATIONALITIES: sumsub_value_to_label(
+            "doYouHoldAnyOtherAdd",
+            get("personalinformation", "doYouHoldAnyOtherAdd"),
+        ),
+        COL_ADDITIONAL_NATIONALITY: get("personalinformation", "question7"),
+        COL_COUNTRY_OF_TAX_RESIDENCY_PRIMARY: get(
+            "individualtaxinfo", "whatIsYourCountryOfT"
+        ),
+        COL_HAS_TIN: sumsub_value_to_label(
+            "doYouHaveTin", get("individualtaxinfo", "doYouHaveTin")
+        ),
+        COL_NO_TIN_REASON: sumsub_value_to_label(
+            "specifyReasonOfNotHa",
+            get("individualtaxinfo", "specifyReasonOfNotHa"),
+        ),
+        COL_NO_TIN_EXPLANATION: get("individualtaxinfo", "pleaseExplain"),
+        COL_HAS_OTHER_TAX_COUNTRY: sumsub_value_to_label(
+            "doYouHaveAnyOtherCou",
+            get("individualtaxinfo", "doYouHaveAnyOtherCou"),
+        ),
+        COL_HAS_TIN_OTHER_COUNTRY: sumsub_value_to_label(
+            "doYouHaveTinForOther",
+            get("individualtaxinfo", "doYouHaveTinForOther"),
+        ),
+        COL_OTHER_COUNTRY_TIN: get("individualtaxinfo", "tinOfOtherCountryOfT"),
+        COL_NO_TIN_OTHER_REASON: sumsub_value_to_label(
+            "specifyReasonO_v3tp6",
+            get("individualtaxinfo", "specifyReasonO_v3tp6"),
+        ),
+        COL_NO_TIN_OTHER_EXPLANATION: get("individualtaxinfo", "pleaseExplain_427w9"),
+        COL_TAX_RESIDENCY_DECLARATION_AGREE: to_bool(
+            get("individualtaxinfo", "question12")
+        ),
+        COL_HOLDS_TAX_RESIDENCY: sumsub_value_to_label(
+            "doYouHoldTaxResidenc",
+            get("individualtaxinfo", "doYouHoldTaxResidenc"),
+        ),
+        COL_US_TIN_FATCA: get("individualtaxinfo", "enterUsTaxIdentifica"),
+        COL_TAX_STATEMENT_URL: get("individualtaxinfo", "pleaseAttachAStateme"),
     }
