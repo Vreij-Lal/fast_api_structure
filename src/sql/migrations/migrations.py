@@ -252,3 +252,88 @@ ADD CONSTRAINT `fk_questionnaire_applicant_id`
   REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
   ON DELETE CASCADE;
 """
+alter_questionnaire_add_nationality_fields = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+ADD COLUMN `{questionnaire.COL_HOLD_OTHER_NATIONALITIES}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_OTHER_NATIONALITY}` VARCHAR(255) NULL,
+ADD COLUMN `{questionnaire.COL_HOLD_ADDITIONAL_NATIONALITIES}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_ADDITIONAL_NATIONALITY}` VARCHAR(255) NULL;
+"""
+
+alter_questionnaire_add_tax_fields = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+ADD COLUMN `{questionnaire.COL_COUNTRY_OF_TAX_RESIDENCY_PRIMARY}` VARCHAR(255) NULL,
+ADD COLUMN `{questionnaire.COL_HAS_TIN}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_NO_TIN_REASON}` TEXT NULL,
+ADD COLUMN `{questionnaire.COL_NO_TIN_EXPLANATION}` TEXT NULL,
+ADD COLUMN `{questionnaire.COL_HAS_OTHER_TAX_COUNTRY}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_HAS_TIN_OTHER_COUNTRY}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_OTHER_COUNTRY_TIN}` TEXT NULL,
+ADD COLUMN `{questionnaire.COL_NO_TIN_OTHER_REASON}` TEXT NULL,
+ADD COLUMN `{questionnaire.COL_NO_TIN_OTHER_EXPLANATION}` TEXT NULL,
+ADD COLUMN `{questionnaire.COL_TAX_RESIDENCY_DECLARATION_AGREE}` TINYINT(1) NULL;
+"""
+
+alter_questionnaire_add_fatca_fields = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+ADD COLUMN `{questionnaire.COL_HOLDS_TAX_RESIDENCY}` VARCHAR(20) NULL,
+ADD COLUMN `{questionnaire.COL_US_TIN_FATCA}` VARCHAR(255) NULL;
+"""
+alter_questionnaire_add_tax_statement_field = f"""
+ALTER TABLE `{questionnaire.TABLE_QUESTIONNAIRE}`
+ADD COLUMN `{questionnaire.COL_TAX_STATEMENT_URL}` TEXT NULL;
+"""
+
+import src.sql.constants.sumsub_applicants_document_constants as applicant_document
+
+sumsub_applicants_document_table = f"""
+CREATE TABLE IF NOT EXISTS `{applicant_document.TABLE_SUMSUB_APPLICANTS_DOCUMENT}` (
+  `{applicant_document.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{applicant_document.COL_APPLICANT_ID}` CHAR(24) NOT NULL,
+  `{applicant_document.COL_DOC_TYPE}` VARCHAR(64) NULL,
+  `{applicant_document.COL_DOC_SUBTYPE}` VARCHAR(64) NULL,
+  `{applicant_document.COL_SUMSUB_RESOURCE_ID}` VARCHAR(64) NOT NULL,
+  `{applicant_document.COL_DOC_NAME}` TEXT NULL,
+  `{applicant_document.COL_REVIEW_ANSWER}` VARCHAR(16) NULL,
+  `{applicant_document.COL_PATH}` TEXT NULL,
+  `{applicant_document.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{applicant_document.COL_CREATED_BY}` INT NULL,
+  `{applicant_document.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{applicant_document.COL_UPDATED_BY}` INT NULL,
+  `{applicant_document.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  `{applicant_document.COL_CRM_SYNC}` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`{applicant_document.COL_ID}`),
+  UNIQUE KEY `uq_applicant_document_resource`
+    (`{applicant_document.COL_APPLICANT_ID}`, `{applicant_document.COL_SUMSUB_RESOURCE_ID}`),
+  KEY `idx_applicant_document_applicant_id` (`{applicant_document.COL_APPLICANT_ID}`),
+  CONSTRAINT `fk_applicant_document_applicant_id`
+    FOREIGN KEY (`{applicant_document.COL_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
+
+import src.sql.constants.sumsub_applicants_tax_statement_document_constants as sumsub_applicants_tax_statement_document
+
+sumsub_applicants_tax_statement_document_table = f"""
+CREATE TABLE IF NOT EXISTS `{sumsub_applicants_tax_statement_document.TABLE_SUMSUB_APPLICANTS_TAX_STATEMENT_DOCUMENT}` (
+  `{sumsub_applicants_tax_statement_document.COL_ID}` INT NOT NULL AUTO_INCREMENT,
+  `{sumsub_applicants_tax_statement_document.COL_APPLICANT_ID}` CHAR(24) NOT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_DOC_NAME}` TEXT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_DOC_ID}` CHAR(24) NULL,
+  `{sumsub_applicants_tax_statement_document.COL_SOURCE_IMAGE_ID}` VARCHAR(255) NULL,
+  `{sumsub_applicants_tax_statement_document.COL_PATH}` TEXT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_CREATED_BY}` INT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_UPDATED_AT}` DATETIME(3) NULL,
+  `{sumsub_applicants_tax_statement_document.COL_UPDATED_BY}` INT NULL,
+  `{sumsub_applicants_tax_statement_document.COL_IS_ACTIVE}` TINYINT(1) NOT NULL DEFAULT 1,
+  `{sumsub_applicants_tax_statement_document.COL_CRM_SYNC}` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`{sumsub_applicants_tax_statement_document.COL_ID}`),
+  KEY `idx_tax_statement_applicant_id` (`{sumsub_applicants_tax_statement_document.COL_APPLICANT_ID}`),
+  CONSTRAINT `fk_tax_statement_applicant_id`
+    FOREIGN KEY (`{sumsub_applicants_tax_statement_document.COL_APPLICANT_ID}`)
+    REFERENCES `{applicant.TABLE_SUMSUB_APPLICANTS}`(`{applicant.COL_APPLICANT_ID}`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""

@@ -35,7 +35,14 @@ from src.crm.service import (
     sync_user_sumsub_classification_by_applicant_id,
     sync_user_sumsub_applicant_dob_by_applicant_id,
     sync_sumsub_user_selfie_version_step_statuses_by_applicant_id,
-    sync_user_place_of_birth_by_applicant_id
+    sync_user_place_of_birth_by_applicant_id,
+    sync_user_pep_status_safe,
+)
+from src.sumsub_applicants_document.service import (
+    download_and_sync_applicant_documents_safe,
+)
+from src.sumsub_applicants_tax_statement_document.service import (
+    download_and_sync_tax_statement_safe,
 )
 from src.sumsub_applicants_sow_document.service import (
     download_sumsub_applicant_sow_document,
@@ -454,6 +461,9 @@ async def review_sumsub_applicant(
             )
 
         await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
+        await sync_user_pep_status_safe(session, data.applicantId)
+        await download_and_sync_applicant_documents_safe(session, data.applicantId)
+        await download_and_sync_tax_statement_safe(session, data.applicantId)
         await sync_user_sumsub_applicant_dob_by_applicant_id(session, data.applicantId)
 
         await download_sow_level_documents(data.applicantId, session)
@@ -586,6 +596,9 @@ async def review_sumsub_applicant(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -753,6 +766,9 @@ async def review_sumsub_applicant(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -1389,6 +1405,9 @@ async def applicant_tag_changed(
 
         await fetch_and_save_sumsub_questionnaire(applicant_id, session)
         await sync_user_sumsub_classification_by_applicant_id(session, data.applicantId)
+        await sync_user_pep_status_safe(session, data.applicantId)
+        await download_and_sync_applicant_documents_safe(session, data.applicantId)
+        await download_and_sync_tax_statement_safe(session, data.applicantId)
         await sync_user_sumsub_applicant_dob_by_applicant_id(session, data.applicantId)
         try:
             await sync_user_sumsub_questionnaire_by_applicant_id_for_high_risk(
@@ -1595,6 +1614,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -1708,6 +1730,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -1821,6 +1846,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -1937,6 +1965,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -2053,6 +2084,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -2169,6 +2203,9 @@ async def change_sumsub_applicant_level(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, data.applicantId
                     )
+                    await sync_user_pep_status_safe(session, data.applicantId)
+                    await download_and_sync_applicant_documents_safe(session, data.applicantId)
+                    await download_and_sync_tax_statement_safe(session, data.applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, data.applicantId
                     )
@@ -2380,6 +2417,9 @@ async def reset_sumsub_applicant(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, applicantId
                     )
+                    await sync_user_pep_status_safe(session, applicantId)
+                    await download_and_sync_applicant_documents_safe(session, applicantId)
+                    await download_and_sync_tax_statement_safe(session, applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, applicantId
                     )
@@ -2492,6 +2532,9 @@ async def reset_sumsub_applicant(
                     await sync_user_sumsub_classification_by_applicant_id(
                         session, applicantId
                     )
+                    await sync_user_pep_status_safe(session, applicantId)
+                    await download_and_sync_applicant_documents_safe(session, applicantId)
+                    await download_and_sync_tax_statement_safe(session, applicantId)
                     await sync_user_sumsub_applicant_dob_by_applicant_id(
                         session, applicantId
                     )

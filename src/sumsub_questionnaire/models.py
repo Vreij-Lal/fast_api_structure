@@ -32,6 +32,23 @@ class QuestionnaireCreate(BaseModel):
     account_currency: Optional[str] = None
     client_declaration_agree: bool
     place_of_birth: Optional[str] = None
+    hold_other_nationalities: Optional[str] = None
+    other_nationality: Optional[str] = None
+    hold_additional_nationalities: Optional[str] = None
+    additional_nationality: Optional[str] = None
+    country_of_tax_residency_primary: Optional[str] = None
+    has_tin: Optional[str] = None
+    no_tin_reason: Optional[str] = None
+    no_tin_explanation: Optional[str] = None
+    has_other_tax_country: Optional[str] = None
+    has_tin_other_country: Optional[str] = None
+    other_country_tin: Optional[str] = None
+    no_tin_other_reason: Optional[str] = None
+    no_tin_other_explanation: Optional[str] = None
+    tax_residency_declaration_agree: Optional[bool] = None
+    holds_tax_residency: Optional[str] = None
+    us_tin_fatca: Optional[str] = None
+    tax_statement_url: Optional[str] = None
 
 
 class QuestionnaireFetchRequest(BaseModel):

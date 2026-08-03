@@ -11,10 +11,11 @@ from src.crm.service import (
     sync_user_sumsub_applicant_dob,
     sync_user_place_of_birth,
     sync_sumsub_user_selfie_version_step_statuses,
+    sync_user_pep_status,
 )
 from src.utils.response_builder import make_response
 from src.decorators.superadmin_decorator import require_superadmin
-from src.crm.models import CrmUserSync
+from src.crm.models import CrmUserSync, CrmApplicantSync
 from fastapi import APIRouter, Depends
 from src.utils.response_models import GenericResponse
 from src.users.models import TokenResponse
@@ -214,4 +215,18 @@ async def sync_user_steps(userId: CrmUserSync, db: AsyncSession = Depends(get_db
     return JSONResponse(
         status_code=201,
         content=make_response({}, 201, "User synced to CRM successfully."),
+    )
+
+@router.post(
+    "/syncuserpep",
+    response_model=GenericResponse[TokenResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def sync_user_pep(
+    data: CrmApplicantSync, db: AsyncSession = Depends(get_db)
+):
+    await sync_user_pep_status(db, data.applicant_id)
+    return JSONResponse(
+        status_code=201,
+        content=make_response({}, 201, "User PEP status synced to CRM successfully."),
     )
