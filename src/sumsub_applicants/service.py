@@ -322,7 +322,7 @@ async def create_sumsub_applicant(
         except SQLAlchemyError as e:
             await session.rollback()
             logger.exception("Database error during applicant creation")
-        raise        
+            raise        
 
 async def review_sumsub_applicant(
     session: AsyncSession, data: ApplicantReviewed

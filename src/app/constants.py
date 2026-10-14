@@ -44,3 +44,4 @@ SUMSUB_DAMAN2025_SELFIE_NO_OTP_VERSION_LEVELNAME = "Daman2025 - No OTP with Self
 
 SUMSUB_SEYCHELLES_TIER_1_NAME = "Seychelles Tier 1 Standard / Prov. Trader"
 SUMSUB_SEYCHELLES_TIER_2_NAME = "Seychelles Tier 2 Verified Trader"
+SUMSUB_SEYCHELLES_BASE_URL = "https://api.sumsub.com"
