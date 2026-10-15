@@ -24,5 +24,8 @@ class Settings(BaseSettings):
     daman_markets_sumsub_app_token: str
     daman_securities_sumsub_secret: str
     daman_securities_sumsub_app_token: str
+    daman_seychelles_sumsub_app_token: str
+    daman_seychelles_sumsub_secret: str
+
 
 settings = Settings()

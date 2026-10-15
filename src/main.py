@@ -13,6 +13,7 @@ from src.sumsub_applicants.router import router as sumsub_applicants_router
 from src.users.router import router as users_router
 from src.sumsub_questionnaire.router import router as sumsub_questionnaire_router
 from src.crm.router import router as crm_router
+from src.seychelles.router import router as seychelles_router
 from src.sumsub_csv_import.router import router as csv_import_router
 from src.sumsub_applicants_sow_level_document.router import (
     router as sow_level_document_router,
@@ -76,6 +77,7 @@ app.include_router(sumsub_applicants_router)
 app.include_router(users_router)
 app.include_router(sumsub_questionnaire_router)
 app.include_router(crm_router)
+app.include_router(seychelles_router)
 app.include_router(csv_import_router)
 app.include_router(sumsub_applicants_sow_document)
 app.include_router(sow_level_document_router)
