@@ -89,15 +89,12 @@ class SeychellesSync(BaseModel):
 # keys are FXBO user fields, the rest go under "customFields".
 FXBO_NATIONALITY = "nationality"
 FXBO_COUNTRY_OF_RESIDENCE = "country"
-
 # FXBO has no separate verify endpoint: a client is verified through
 # /rest/users/update. The swagger exposes both flags, so both are sent.
 FXBO_IS_VERIFIED = "isVerified"
 FXBO_VERIFIED = "verified"
-
-# TODO (pending: FXBO admin): the 5 custom fields below must exist in FXBO
-#   with exactly these names, or FXBO ignores/rejects them. If FXBO uses other
-#   names, change only these constants.
+# FXBO custom fields (created in FXBO admin; custom_sumsub_reject_label is the
+# same field the Daman sync uses). Names must match FXBO exactly.
 # TODO (pending: manager decision): risk score. FXBO also has its own
 #   "riskLevel" field. To use it instead of the custom field, send the value
 #   under "riskLevel" where the body is built in build_seychelles_payload()
@@ -119,11 +116,9 @@ TIER_1_MARKER = "tier 1"
 POI_NATIONALITY_DOC_TYPES = {"PASSPORT", "ID_CARD"}
 POA_DOC_TYPES = {"UTILITY_BILL", "UTILITY_BILL2", "BANK_STATEMENT", "PROOF_OF_RESIDENCE"}
 
-
 SOURCE_QUESTIONNAIRE = "questionnaire"
 SOURCE_POI = "poi"
 SOURCE_POA = "poa"
-
 
 # Sumsub flow levels after Tier 2 (from the Seychelles Sumsub workflow).
 # TODO (pending: Sumsub dashboard): confirm these are the exact level names.
@@ -138,12 +133,10 @@ FXBO_DOCS_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}{FX_BACK_OFFICE_SUBMIT_DOCUM
 FXBO_DOCS_LIST_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/documents"
 FXBO_HTTP_TIMEOUT = 30.0
 FXBO_DOC_TAG = "SUMSUB:{resource_id}"
-
 # TODO (pending: FXBO document type): Seychelles documents use the same FXBO
 #   document config as Daman (60). Change here if Seychelles needs its own.
 FXBO_SEYCHELLES_DOCUMENT_CONFIG_ID = CRM_APPLICANT_DOCUMENT_ID
 MAX_DOCUMENT_BYTES = 40 * 1024 * 1024
-
 
 
 def _use_seychelles_credentials() -> None:
@@ -507,6 +500,11 @@ async def move_to_tier_2(applicant_id: str) -> None:
     logger.info("Seychelles: moved %s back to %s", applicant_id, SUMSUB_SEYCHELLES_TIER_2_NAME)
 
 
+def current_level_name(app_one: dict, webhook_level_name: Optional[str] = None) -> Optional[str]:
+    review = app_one.get("review") or {}
+    return app_one.get("levelName") or review.get("levelName") or webhook_level_name or None
+
+
 def is_seychelles_level(level_name: Optional[str]) -> bool:
     return SEYCHELLES_MARKER in (level_name or "").lower()
 
@@ -576,6 +574,7 @@ async def sync_seychelles_applicant(
     event_type: str,
     correlation_id: Optional[str] = None,
     sandbox_mode: bool = False,
+    webhook_level_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     aid = (applicant_id or "").strip()
     if not aid:
@@ -583,6 +582,9 @@ async def sync_seychelles_applicant(
 
     _use_seychelles_credentials()
     app_one = await fetch_sumsub_applicant(aid)
+    # Sumsub's applicant data has no top-level "levelName": the current level is
+    # in review.levelName. Normalise it so every step below can read it.
+    app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
     if not is_seychelles_applicant(app_one):
@@ -660,6 +662,7 @@ async def _sync_from_webhook(
         event_type=data.type or event,
         correlation_id=data.correlationId,
         sandbox_mode=data.sandboxMode,
+        webhook_level_name=data.levelName,
     )
     return JSONResponse(
         status_code=200,
