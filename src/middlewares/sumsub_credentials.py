@@ -22,5 +22,9 @@ class SumsubCredentialsMiddleware(BaseHTTPMiddleware):
             sumsub_token.set(settings.daman_securities_sumsub_app_token)
             sumsub_secret.set(settings.daman_securities_sumsub_secret)
             sumsub_base_url.set("https://api.sumsub.com")
+        elif client_id == "damanmarkets_seychelles":
+            sumsub_token.set(settings.daman_seychelles_sumsub_app_token)
+            sumsub_secret.set(settings.daman_seychelles_sumsub_secret)
+            sumsub_base_url.set("https://api.sumsub.com")
 
         return await call_next(request)
