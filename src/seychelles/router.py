@@ -136,7 +136,7 @@ SOURCE_POA = "poa"
 # TODO (pending: Sumsub dashboard): confirm these are the exact level names.
 SUMSUB_GEO_LOCATION_POA_LEVEL = "Geo Location POA"
 SUMSUB_SOW_LEVEL = "SOW"
-SUMSUB_LOW_MEDIUM_RISK_TAGS = {"Low Risk", "Medium Risk"}
+SUMSUB_LOW_MEDIUM_RISK_TAGS = {"low Risk", "medium Risk"}
 # Levels where the client gets verified / rejected in FXBO.
 FXBO_VERIFY_LEVELS = {SUMSUB_GEO_LOCATION_POA_LEVEL.lower(), SUMSUB_SOW_LEVEL.lower()}
 # Wait after Tier 1 is approved before moving to Tier 2, so Sumsub's workflow
@@ -189,8 +189,13 @@ def _level(app_one: dict) -> str:
     return (app_one.get("levelName") or "").strip().lower()
 
 
-def _tags(app_one: dict) -> set:
-    return {str(t).strip().lower() for t in (app_one.get("tags") or [])}
+def _tags(app_one: dict) -> set[str]:
+    return {
+        str(tag).strip().casefold()
+        for tag in (app_one.get("tags") or [])
+        if isinstance(tag, str)
+    }
+
 
 
 def is_tier_1_approved(app_one: dict) -> bool:
@@ -198,7 +203,9 @@ def is_tier_1_approved(app_one: dict) -> bool:
 
 
 def is_low_or_medium_risk(app_one: dict) -> bool:
-    return bool(_tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS)
+    return bool(
+        _tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS
+    )
 
 
 def fxbo_verification(app_one: dict) -> Optional[bool]:
