@@ -108,8 +108,8 @@ FXBO_CF_REJECT_TYPE = "custom_sumsub_reject_type"
 # Tier 1 result: only sent when the Tier 1 review is finished, so later
 # Tier 2 events never overwrite it.
 FXBO_CF_SC_TIER1 = "custom_sc_tier1"
-SC_TIER1_VERIFIED = "verified"
-SC_TIER1_REJECTED = "rejected"
+SC_TIER1_VERIFIED = "Approved"
+SC_TIER1_REJECTED = "Rejected"
 
 # Questionnaire ids (Seychelles questionnaire, section "aboutYou").
 Q_SECTION_ABOUT_YOU = "aboutYou"
@@ -692,6 +692,7 @@ async def sync_seychelles_applicant(
     app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
+
     if not is_seychelles_applicant(app_one):
         logger.info(
             "Seychelles: skipping %s (clientId=%s, level=%s), not a Seychelles applicant",
