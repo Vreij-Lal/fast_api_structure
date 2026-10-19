@@ -14,6 +14,7 @@ is never saved: it is read live from Sumsub and only its values go to FXBO.
 import base64
 import hashlib
 import hmac
+import re
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -104,6 +105,11 @@ FXBO_CF_LEVEL_NAME = "custom_sumsub_level_name"
 FXBO_CF_VERIFICATION_STATUS = "custom_sumsub_verification_status"
 FXBO_CF_REJECT_LABEL = "custom_sumsub_reject_label"
 FXBO_CF_REJECT_TYPE = "custom_sumsub_reject_type"
+# Tier 1 result: only sent when the Tier 1 review is finished, so later
+# Tier 2 events never overwrite it.
+FXBO_CF_SC_TIER1 = "custom_sc_tier1"
+SC_TIER1_VERIFIED = "verified"
+SC_TIER1_REJECTED = "rejected"
 
 # Questionnaire ids (Seychelles questionnaire, section "aboutYou").
 Q_SECTION_ABOUT_YOU = "aboutYou"
@@ -137,6 +143,12 @@ FXBO_DOC_TAG = "SUMSUB:{resource_id}"
 #   document config as Daman (60). Change here if Seychelles needs its own.
 FXBO_SEYCHELLES_DOCUMENT_CONFIG_ID = CRM_APPLICANT_DOCUMENT_ID
 MAX_DOCUMENT_BYTES = 40 * 1024 * 1024
+FXBO_DOC_TAG_RE = re.compile(r"SUMSUB:(\S+) ")
+
+# FXBO document status follows the document's own Sumsub review result.
+FXBO_DOC_APPROVED = "approved"
+FXBO_DOC_DECLINED = "declined"
+FXBO_DOC_PENDING = "pending"
 
 
 def _use_seychelles_credentials() -> None:
@@ -220,6 +232,21 @@ def extract_poa_country(app_one: dict) -> Optional[str]:
     return None
 
 
+def tier_1_result(app_one: dict) -> Optional[str]:
+    """"verified" / "rejected" for a finished Tier 1 review, else None."""
+    if not is_tier_1_level(app_one.get("levelName")):
+        return None
+    review = app_one.get("review") or {}
+    if review.get("reviewStatus") != "completed":
+        return None
+    answer = (review.get("reviewResult") or {}).get("reviewAnswer")
+    if answer == "GREEN":
+        return SC_TIER1_VERIFIED
+    if answer == "RED":
+        return SC_TIER1_REJECTED
+    return None
+
+
 def extract_verification_status(app_one: dict) -> str:
     review = app_one.get("review") or {}
     status = review.get("reviewStatus")
@@ -272,6 +299,10 @@ def build_seychelles_payload(app_one: dict) -> Dict[str, Any]:
             FXBO_CF_REJECT_TYPE: review_result.get("reviewRejectType") or NOT_APPLICABLE,
         },
     }
+
+    tier_1 = tier_1_result(app_one)
+    if tier_1:
+        body["customFields"][FXBO_CF_SC_TIER1] = tier_1
 
     # Verify the client in FXBO once Sumsub approves them. Never sent as False,
     # so a later event can't un-verify a client.
@@ -347,8 +378,25 @@ def _document_extension(content_type: str, file_name: Optional[str]) -> str:
     return ".pdf"
 
 
-async def _fxbo_existing_document_tags(crm_user_id: int) -> str:
-    """All descriptions of the client's FXBO documents, joined for lookup."""
+def fxbo_document_status(item: dict) -> str:
+    """Sumsub document result -> FXBO document status."""
+    answer = (item.get("reviewResult") or {}).get("reviewAnswer")
+    if answer == "GREEN":
+        return FXBO_DOC_APPROVED
+    if answer == "RED":
+        return FXBO_DOC_DECLINED
+    return FXBO_DOC_PENDING
+
+
+def _sumsub_document_decline_reason(item: dict) -> str:
+    review = item.get("reviewResult") or {}
+    labels = review.get("rejectLabels") or []
+    reason = review.get("clientComment") or ",".join(labels) or "Rejected in Sumsub"
+    return str(reason)[:255]
+
+
+async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
+    """The client's FXBO documents uploaded by this sync, by Sumsub resource id."""
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
             resp = await client.post(
@@ -363,16 +411,54 @@ async def _fxbo_existing_document_tags(crm_user_id: int) -> str:
     if resp.status_code != 200:
         logger.error("Seychelles: FXBO document list %s: %s", resp.status_code, resp.text)
         raise AppError(f"CRM document list rejected: {resp.text}", 502, safe_to_show=True)
-    return "\n".join(str((d or {}).get("description") or "") for d in resp.json() or [])
+
+    existing: Dict[str, dict] = {}
+    for doc in resp.json() or []:
+        match = FXBO_DOC_TAG_RE.search(str((doc or {}).get("description") or ""))
+        if match:
+            existing[match.group(1)] = {"id": doc.get("id"), "status": doc.get("status")}
+    return existing
+
+
+async def _set_fxbo_document_status(fxbo_doc_id: int, status: str, decline_reason: str) -> None:
+    """Approve or decline an existing FXBO document."""
+    if status == FXBO_DOC_APPROVED:
+        url, body = f"{FXBO_DOCS_LIST_URL}/{fxbo_doc_id}/approve", {"comment": "Approved in Sumsub"}
+    elif status == FXBO_DOC_DECLINED:
+        url, body = f"{FXBO_DOCS_LIST_URL}/{fxbo_doc_id}/decline", {
+            "declineReason": decline_reason,
+            "comment": "Rejected in Sumsub",
+        }
+    else:
+        return
+    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+        try:
+            resp = await client.patch(
+                url,
+                params={"version": FX_BACK_OFFICE_API_VERSION},
+                headers=_fxbo_headers(),
+                json=body,
+            )
+        except httpx.HTTPError as exc:
+            logger.error("Seychelles: FXBO document status transport error: %s", exc)
+            raise AppError("CRM sync error (transport).", 502, safe_to_show=True)
+    if resp.status_code != 200:
+        logger.error("Seychelles: FXBO document %s -> %s: %s %s", fxbo_doc_id, status, resp.status_code, resp.text)
+        raise AppError(f"CRM document status rejected: {resp.text}", 502, safe_to_show=True)
 
 
 async def _upload_document_to_fxbo(
-    crm_user_id: int, resource_id: str, label: str, file_name: str, payload: bytes
+    crm_user_id: int,
+    resource_id: str,
+    label: str,
+    file_name: str,
+    payload: bytes,
+    status: str = FXBO_DOC_PENDING,
 ) -> None:
     body = {
         "user": crm_user_id,
         "config": FXBO_SEYCHELLES_DOCUMENT_CONFIG_ID,
-        "status": "approved",
+        "status": status,
         "description": f"{FXBO_DOC_TAG.format(resource_id=resource_id)} {label}: {file_name}",
         "isUploadedByClient": True,
         "data": {
@@ -399,9 +485,12 @@ async def _upload_document_to_fxbo(
 async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
     """Copy every active Sumsub document to FXBO without saving it anywhere.
 
-    Failures are logged per document and never stop the rest of the sync.
+    Each file is uploaded once, with the FXBO status matching its Sumsub result
+    (GREEN -> approved, RED -> declined, otherwise pending). On later events a
+    document already in FXBO is approved or declined when Sumsub's decision
+    changes. Failures are logged per document and never stop the rest.
     """
-    counts = {"uploaded": 0, "already_in_fxbo": 0, "failed": 0}
+    counts = {"uploaded": 0, "already_in_fxbo": 0, "status_updated": 0, "failed": 0}
     aid = app_one.get("id")
     inspection_id = app_one.get("inspectionId")
     if not inspection_id:
@@ -416,7 +505,7 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         if resp.status_code != 200:
             raise AppError(f"Sumsub returned {resp.status_code}", 502)
         items: List[dict] = (resp.json() or {}).get("items") or []
-        existing = await _fxbo_existing_document_tags(crm_user_id) if items else ""
+        existing = await _fxbo_existing_documents(crm_user_id) if items else {}
     except AppError as e:
         logger.error("Seychelles: document sync for %s could not start: %s", aid, e)
         counts["failed"] = 1
@@ -426,8 +515,22 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         resource_id = str(item.get("id") or "").strip()
         if not resource_id or item.get("deactivated") is True:
             continue
-        if FXBO_DOC_TAG.format(resource_id=resource_id) + " " in existing:
+        status = fxbo_document_status(item)
+        in_fxbo = existing.get(resource_id)
+        if in_fxbo:
             counts["already_in_fxbo"] += 1
+            # Sumsub's decision changed: move the FXBO document to match.
+            if status != FXBO_DOC_PENDING and in_fxbo.get("status") != status and in_fxbo.get("id"):
+                try:
+                    await _set_fxbo_document_status(
+                        in_fxbo["id"], status, _sumsub_document_decline_reason(item)
+                    )
+                    counts["status_updated"] += 1
+                except AppError as e:
+                    counts["failed"] += 1
+                    logger.error(
+                        "Seychelles: document %s of %s status not updated: %s", resource_id, aid, e
+                    )
             continue
 
         id_doc_def = item.get("idDocDef") or {}
@@ -450,7 +553,9 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
                 raise AppError("Document exceeds 40MB limit.", 400)
             file_name = original_name or resource_id
             file_name += _document_extension(doc_resp.headers.get("Content-Type", ""), original_name)
-            await _upload_document_to_fxbo(_crm_user_id(app_one), resource_id, label, file_name, payload)
+            await _upload_document_to_fxbo(
+                crm_user_id, resource_id, label, file_name, payload, status
+            )
             counts["uploaded"] += 1
         except AppError as e:
             counts["failed"] += 1
