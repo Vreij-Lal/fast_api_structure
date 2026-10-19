@@ -4,13 +4,15 @@ Everything for Seychelles lives on this page. On each event:
 1. the applicant row is saved to `sumsub_applicants` (the only thing saved);
 2. documents (POI, POA, questionnaire files, ...) are downloaded from Sumsub
    and uploaded straight to FXBO, in memory: nothing is written to disk or DB;
-3. the profile fields are always sent to FXBO (and the client verified once
-   GREEN); from Tier 2 on, nationality and residence come from the POI / POA;
-4. an approved client on "Geo Location POA" (not High Risk) or "SOW" (High
-   Risk, after manual approval) is moved back to Tier 2 in Sumsub.
+3. level move in Sumsub: Tier 1 approved and tagged Low / Medium Risk: wait
+   10 seconds, then move to Tier 2. "SOW" / "Geo Location POA" never move;
+4. the profile fields are always sent to FXBO; from Tier 2 on, nationality and
+   residence come from the POI / POA. The client is verified in FXBO only when
+   approved on "SOW" or "Geo Location POA", and un-verified when rejected there.
 The Seychelles questionnaire uses a different schema from the Daman one, so it
 is never saved: it is read live from Sumsub and only its values go to FXBO.
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -86,6 +88,10 @@ class SeychellesSync(BaseModel):
     applicant_id: str
 
 
+class SeychellesChangeLevel(BaseModel):
+    applicantId: str
+
+
 # FXBO /rest/users/update (UserUpdateRequest in the FXBO swagger). Top-level
 # keys are FXBO user fields, the rest go under "customFields".
 FXBO_NATIONALITY = "nationality"
@@ -130,7 +136,12 @@ SOURCE_POA = "poa"
 # TODO (pending: Sumsub dashboard): confirm these are the exact level names.
 SUMSUB_GEO_LOCATION_POA_LEVEL = "Geo Location POA"
 SUMSUB_SOW_LEVEL = "SOW"
-SUMSUB_HIGH_RISK_TAG = "High Risk"
+SUMSUB_LOW_MEDIUM_RISK_TAGS = {"Low Risk", "Medium Risk"}
+# Levels where the client gets verified / rejected in FXBO.
+FXBO_VERIFY_LEVELS = {SUMSUB_GEO_LOCATION_POA_LEVEL.lower(), SUMSUB_SOW_LEVEL.lower()}
+# Wait after Tier 1 is approved before moving to Tier 2, so Sumsub's workflow
+# has added the risk tag (Low / Medium / High Risk) first.
+TIER_1_TO_TIER_2_DELAY_SECONDS = 10
 
 # FXBO documents. Uploads are tagged with the Sumsub resource id in the
 # description, so a document already in FXBO is never uploaded twice even
@@ -166,6 +177,43 @@ def is_verified(app_one: dict) -> bool:
     review = app_one.get("review") or {}
     answer = (review.get("reviewResult") or {}).get("reviewAnswer")
     return review.get("reviewStatus") == "completed" and answer == "GREEN"
+
+
+def is_rejected(app_one: dict) -> bool:
+    review = app_one.get("review") or {}
+    answer = (review.get("reviewResult") or {}).get("reviewAnswer")
+    return review.get("reviewStatus") == "completed" and answer == "RED"
+
+
+def _level(app_one: dict) -> str:
+    return (app_one.get("levelName") or "").strip().lower()
+
+
+def _tags(app_one: dict) -> set:
+    return {str(t).strip().lower() for t in (app_one.get("tags") or [])}
+
+
+def is_tier_1_approved(app_one: dict) -> bool:
+    return is_tier_1_level(app_one.get("levelName")) and is_verified(app_one)
+
+
+def is_low_or_medium_risk(app_one: dict) -> bool:
+    return bool(_tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS)
+
+
+def fxbo_verification(app_one: dict) -> Optional[bool]:
+    """True (verify) / False (reject) in FXBO, or None to leave it unchanged.
+
+    Only decided on "SOW" or "Geo Location POA": approved -> True,
+    rejected -> False. Every other level leaves FXBO's verification alone.
+    """
+    if _level(app_one) not in FXBO_VERIFY_LEVELS:
+        return None
+    if is_verified(app_one):
+        return True
+    if is_rejected(app_one):
+        return False
+    return None
 
 
 def _questionnaire_value(app_one: dict, section: str, item: str) -> Optional[str]:
@@ -233,7 +281,7 @@ def extract_poa_country(app_one: dict) -> Optional[str]:
 
 
 def tier_1_result(app_one: dict) -> Optional[str]:
-    """"verified" / "rejected" for a finished Tier 1 review, else None."""
+    """"Approved" / "Rejected" for a finished Tier 1 review, else None."""
     if not is_tier_1_level(app_one.get("levelName")):
         return None
     review = app_one.get("review") or {}
@@ -255,13 +303,18 @@ def extract_verification_status(app_one: dict) -> str:
     return status or NOT_APPLICABLE
 
 
-def build_seychelles_payload(app_one: dict) -> Dict[str, Any]:
+def build_seychelles_payload(
+    app_one: dict, level_name_for_fxbo: Optional[str] = None
+) -> Dict[str, Any]:
     """Profile update for FXBO. Built on every event, whatever the level.
 
     Tier 1 (not yet approved): nationality and residence from the questionnaire.
     Tier 2 onwards, or approved: from the POI and POA documents, which exist
     from Tier 2 on; a field whose document is not there yet (e.g. POA before
     Geo Location POA / EDD) falls back to the questionnaire answer.
+
+    level_name_for_fxbo: the level to show in FXBO when the client was just
+    moved (e.g. to Tier 2); every rule still uses the level the event was for.
     """
     level_name = app_one.get("levelName")
     verified = is_verified(app_one)
@@ -293,7 +346,7 @@ def build_seychelles_payload(app_one: dict) -> Dict[str, Any]:
         "customFields": {
             # TODO (pending: manager decision): or send as top-level "riskLevel".
             FXBO_CF_RISK_SCORE: NOT_APPLICABLE if risk_score is None else str(risk_score),
-            FXBO_CF_LEVEL_NAME: level_name or NOT_APPLICABLE,
+            FXBO_CF_LEVEL_NAME: level_name_for_fxbo or level_name or NOT_APPLICABLE,
             FXBO_CF_VERIFICATION_STATUS: extract_verification_status(app_one),
             FXBO_CF_REJECT_LABEL: ",".join(reject_labels) or NOT_APPLICABLE,
             FXBO_CF_REJECT_TYPE: review_result.get("reviewRejectType") or NOT_APPLICABLE,
@@ -304,11 +357,11 @@ def build_seychelles_payload(app_one: dict) -> Dict[str, Any]:
     if tier_1:
         body["customFields"][FXBO_CF_SC_TIER1] = tier_1
 
-    # Verify the client in FXBO once Sumsub approves them. Never sent as False,
-    # so a later event can't un-verify a client.
-    if verified:
-        body[FXBO_IS_VERIFIED] = True
-        body[FXBO_VERIFIED] = True
+    # Verify / reject in FXBO only on "SOW" or "Geo Location POA".
+    fxbo_verified = fxbo_verification(app_one)
+    if fxbo_verified is not None:
+        body[FXBO_IS_VERIFIED] = fxbo_verified
+        body[FXBO_VERIFIED] = fxbo_verified
 
     # Countries are only sent when known, so a missing value never blanks FXBO.
     nationality_a2 = alpha3_to_alpha2(nationality)
@@ -324,7 +377,7 @@ def build_seychelles_payload(app_one: dict) -> Dict[str, Any]:
             "Seychelles sync: no country of residence for applicant %s", app_one.get("id")
         )
 
-    return {"sources": sources, "verified": verified, "body": body}
+    return {"sources": sources, "fxbo_verified": fxbo_verified, "body": body}
 
 
 def _crm_user_id(app_one: dict) -> int:
@@ -568,25 +621,6 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
 # --- Level moves in Sumsub ----------------------------------------------------
 
 
-def tier_2_move_reason(app_one: dict) -> Optional[str]:
-    """Why an approved client should go back to Tier 2, or None.
-
-    - "Geo Location POA" approved and the client is not tagged High Risk;
-    - "SOW" approved (High Risk path, after manual review).
-    """
-    if not is_verified(app_one):
-        return None
-    level = (app_one.get("levelName") or "").strip().lower()
-    tags = {str(t).strip().lower() for t in (app_one.get("tags") or [])}
-    if level == SUMSUB_GEO_LOCATION_POA_LEVEL.lower():
-        if SUMSUB_HIGH_RISK_TAG.lower() not in tags:
-            return "Geo Location POA approved (not High Risk)"
-        return None
-    if level == SUMSUB_SOW_LEVEL.lower():
-        return "SOW approved (High Risk, manual review)"
-    return None
-
-
 async def move_to_tier_2(applicant_id: str) -> None:
     request_target = (
         SUMSUB_CHANGE_LEVEL_PATH.format(applicantId=applicant_id)
@@ -692,7 +726,6 @@ async def sync_seychelles_applicant(
     app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
-
     if not is_seychelles_applicant(app_one):
         logger.info(
             "Seychelles: skipping %s (clientId=%s, level=%s), not a Seychelles applicant",
@@ -718,32 +751,48 @@ async def sync_seychelles_applicant(
     #   `if is_verified(app_one):`.
     documents = await sync_seychelles_documents(app_one)
 
-    # 3) Back to Tier 2 in Sumsub when the flow says so. Done before the FXBO
-    #    update so FXBO gets the Tier 2 level name; a failure is raised after the
-    #    FXBO sync so Sumsub retries the webhook (every step is safe to repeat).
-    move_reason = tier_2_move_reason(app_one)
+    # 3) Level move in Sumsub (Tier 1 -> Tier 2 only). A failure is raised after the FXBO update so
+    #    Sumsub retries the webhook (every step is safe to repeat).
+    move_reason: Optional[str] = None
     move_error: Optional[AppError] = None
     moved = False
+
+    if is_tier_1_approved(app_one):
+        # Tier 1 approved: wait for Sumsub's workflow to tag the risk, re-read
+        # the tags, and move Low / Medium Risk clients to Tier 2.
+        await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
+        fresh = await fetch_sumsub_applicant(aid)
+        if is_low_or_medium_risk(fresh):
+            move_reason = "Tier 1 approved (Low / Medium Risk)"
+        else:
+            logger.info(
+                "Seychelles: %s Tier 1 approved but not Low / Medium Risk (tags=%s), not moved",
+                aid,
+                fresh.get("tags"),
+            )
+
     if move_reason:
         try:
             await move_to_tier_2(aid)
             moved = True
-            app_one = {**app_one, "levelName": SUMSUB_SEYCHELLES_TIER_2_NAME}
         except AppError as e:
             move_error = e
 
     # 4) Profile fields to FXBO on every event, from the questionnaire / POI / POA.
-    result = build_seychelles_payload(app_one)
+    #    Verified / rejected in FXBO only on "SOW" or "Geo Location POA".
+    result = build_seychelles_payload(
+        app_one, level_name_for_fxbo=SUMSUB_SEYCHELLES_TIER_2_NAME if moved else None
+    )
 
     logger.debug("CRM /rest/users/update BODY (Seychelles) = %s", result["body"])
     await post_to_crm_update_user(result["body"])
 
     logger.info(
-        "Seychelles applicant %s synced (event=%s, sources=%s, verified=%s, moved=%s)",
+        "Seychelles applicant %s synced (event=%s, sources=%s, fxbo_verified=%s, moved=%s)",
         aid,
         event_type,
         result["sources"],
-        result["verified"],
+        result["fxbo_verified"],
         moved,
     )
     if move_error:
@@ -751,7 +800,7 @@ async def sync_seychelles_applicant(
     return {
         "status": "synced",
         "sources": result["sources"],
-        "verified": result["verified"],
+        "fxbo_verified": result["fxbo_verified"],
         "synced": result["body"],
         "documents": documents,
         "moved_to_tier_2": moved,
@@ -815,4 +864,28 @@ async def api_seychelles_manual_sync(data: SeychellesSync, db: AsyncSession = De
     return JSONResponse(
         status_code=200,
         content=make_response(result, 200, f"Seychelles manual sync: {result['status']}."),
+    )
+
+
+@router.post(
+    "/change-lvl",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_seychelles_change_level(data: SeychellesChangeLevel):
+    """Wait 10 seconds, then move the client to Seychelles Tier 2 in Sumsub."""
+    aid = data.applicantId.strip()
+    if not aid:
+        raise AppError("Missing applicantId.", 400, safe_to_show=True)
+
+    await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
+    _use_seychelles_credentials()
+    await move_to_tier_2(aid)
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            {"applicantId": aid, "levelName": SUMSUB_SEYCHELLES_TIER_2_NAME},
+            200,
+            f"Applicant moved to {SUMSUB_SEYCHELLES_TIER_2_NAME}.",
+        ),
     )
