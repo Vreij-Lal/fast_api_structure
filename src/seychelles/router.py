@@ -767,7 +767,7 @@ async def sync_seychelles_applicant(
     if is_tier_1_approved(app_one):
         # Tier 1 approved: wait for Sumsub's workflow to tag the risk, re-read
         # the tags, and move Low / Medium Risk clients to Tier 2.
-        await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
+        # await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
         fresh = await fetch_sumsub_applicant(aid)
         if is_low_or_medium_risk(fresh):
             move_reason = "Tier 1 approved (Low / Medium Risk)"
