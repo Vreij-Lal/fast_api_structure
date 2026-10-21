@@ -351,14 +351,22 @@ def build_seychelles_payload(
     body: Dict[str, Any] = {
         "user": crm_user_int,
         "customFields": {
-            # TODO (pending: manager decision): or send as top-level "riskLevel".
-            FXBO_CF_RISK_SCORE: NOT_APPLICABLE if risk_score is None else str(risk_score),
             FXBO_CF_LEVEL_NAME: level_name_for_fxbo or level_name or NOT_APPLICABLE,
             FXBO_CF_VERIFICATION_STATUS: extract_verification_status(app_one),
             FXBO_CF_REJECT_LABEL: ",".join(reject_labels) or NOT_APPLICABLE,
             FXBO_CF_REJECT_TYPE: review_result.get("reviewRejectType") or NOT_APPLICABLE,
         },
     }
+
+    # Risk score: read from Sumsub (GET /applicants/{id}/one) on every sync, in
+    # every tier, and sent whenever Sumsub returns it. It is only left out when
+    # Sumsub has no score, so a later level never overwrites it with "N/A".
+    # TODO (later): save the risk score to the database when it is first read
+    #   (Tier 1) and read it from the database here, so every tier sends it
+    #   even when Sumsub no longer returns the questionnaire score.
+    # TODO (pending: manager decision): or send as top-level "riskLevel".
+    if risk_score is not None:
+        body["customFields"][FXBO_CF_RISK_SCORE] = str(risk_score)
 
     tier_1 = tier_1_result(app_one)
     if tier_1:
@@ -815,6 +823,49 @@ async def sync_seychelles_applicant(
     }
 
 
+async def resync_seychelles_statuses(
+    session: AsyncSession,
+    applicant_id: str,
+    *,
+    event_type: str,
+    correlation_id: Optional[str] = None,
+    sandbox_mode: bool = False,
+    webhook_level_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Statuses only: the applicant row and the FXBO profile fields.
+
+    No documents and no level move.
+    """
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400, safe_to_show=True)
+
+    _use_seychelles_credentials()
+    app_one = await fetch_sumsub_applicant(aid)
+    app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
+
+    level_name = app_one.get("levelName")
+    if not is_seychelles_applicant(app_one):
+        return {"status": "skipped", "reason": f"Not a Seychelles applicant ({level_name})."}
+
+    await save_seychelles_applicant(
+        session,
+        app_one,
+        event_type=event_type,
+        correlation_id=correlation_id,
+        sandbox_mode=sandbox_mode,
+    )
+    result = build_seychelles_payload(app_one)
+    await post_to_crm_update_user(result["body"])
+
+    logger.info("Seychelles applicant %s statuses resynced (event=%s)", aid, event_type)
+    return {
+        "status": "synced",
+        "fxbo_verified": result["fxbo_verified"],
+        "synced": result["body"],
+    }
+
+
 async def _sync_from_webhook(
     data: SeychellesWebhook, db: AsyncSession, event: str
 ) -> JSONResponse:
@@ -859,6 +910,29 @@ async def api_seychelles_level_changed(
     data: SeychellesWebhook, db: AsyncSession = Depends(get_db)
 ):
     return await _sync_from_webhook(data, db, "applicantLevelChanged")
+
+
+@router.post(
+    "/tag-changed",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_sumsub)],
+)
+async def api_seychelles_tag_changed(
+    data: SeychellesWebhook, db: AsyncSession = Depends(get_db)
+):
+    """applicantTagsChanged: resync the applicant's statuses only."""
+    result = await resync_seychelles_statuses(
+        db,
+        data.applicantId,
+        event_type=data.type or "applicantTagsChanged",
+        correlation_id=data.correlationId,
+        sandbox_mode=data.sandboxMode,
+        webhook_level_name=data.levelName,
+    )
+    return JSONResponse(
+        status_code=200,
+        content=make_response(result, 200, f"Seychelles applicantTagsChanged: {result['status']}."),
+    )
 
 
 @router.post(
