@@ -2,8 +2,9 @@
 
 Everything for Seychelles lives on this page. On each event:
 1. the applicant row is saved to `sumsub_applicants` (the only thing saved);
-2. documents (POI, POA, questionnaire files, ...) are downloaded from Sumsub
-   and uploaded straight to FXBO, in memory: nothing is written to disk or DB;
+2. approved documents (passport / ID, selfie, POA, others) are downloaded from
+   Sumsub and uploaded straight to their own FXBO document type, named after
+   what they are, in memory: nothing is written to disk or DB;
 3. level move in Sumsub: Tier 1 approved and tagged Low / Medium Risk: wait
    10 seconds, then move to Tier 2. "SOW" / "Geo Location POA" never move;
 4. the profile fields are always sent to FXBO; from Tier 2 on, nationality and
@@ -18,7 +19,7 @@ import hashlib
 import hmac
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -52,7 +53,13 @@ from src.app.constants import (
     X_APP_TOKEN_HDR,
 )
 from src.app.sumsub_context import sumsub_base_url, sumsub_secret, sumsub_token
-from src.crm.service import alpha3_to_alpha2, fetch_sumsub_applicant, post_to_crm_update_user
+from src.crm.service import (
+    alpha3_to_alpha2,
+    answer,
+    fetch_sumsub_applicant,
+    post_to_crm_questionnaire,
+    post_to_crm_update_user,
+)
 from src.database.core import load_sql
 from src.decorators.sumsub_decorator import require_sumsub
 from src.decorators.superadmin_decorator import require_superadmin
@@ -122,6 +129,72 @@ Q_SECTION_ABOUT_YOU = "aboutYou"
 Q_ITEM_NATIONALITY = "nationality"
 Q_ITEM_COUNTRY_OF_RESIDENCE = "countryOfResidence"
 
+# FXBO questionnaire (application) for the Seychelles Sumsub questionnaire;
+# its fields are in docs/seychelles-questionnaire.yaml.
+FXBO_SEYCHELLES_QUESTIONNAIRE_CONFIG_ID = 63
+FXBO_SEYCHELLES_QUESTIONNAIRE_TITLE = "Seychelles Sumsub Questionnaire"
+
+_YES_NO = {"1": "Yes", "2": "No"}
+# (Sumsub section, Sumsub item, FXBO field, "text" / "checkbox", option titles).
+# Sumsub returns the option value ("1", "2", ...); FXBO gets its title.
+SEYCHELLES_QUESTIONNAIRE_FIELDS = [
+    ("aboutYou", "dateOfBirth", "date_of_birth", "text", None),
+    ("aboutYou", "nationality", "nationality", "text", None),
+    ("aboutYou", "countryOfResidence", "country_of_residence", "text", None),
+    ("aboutYou", "areYouAPoliticallyEx", "politically_exposed_person", "checkbox", _YES_NO),
+    ("yourFinancialBackgro", "currentEmploymentSta", "employment_status", "text", {
+        "1": "Employed", "2": "Self-employed", "3": "Retired", "4": "Student", "5": "Unemployed",
+    }),
+    ("yourFinancialBackgro", "whichIndustry", "industry", "text", {
+        "1": "Technology, Telecommunications & Education",
+        "2": "Education, Healthcare, Pharmaceuticals & Insurance",
+        "3": "Agriculture & Food Production",
+        "4": "Retail, Wholesale, Hospitality, Tourism",
+        "5": "Import/Export, Wholesale & International Trade",
+        "6": "Manufacturing & Industrial Activities",
+        "7": "Media, Advertising, Entertainment",
+        "8": "Government, Defence & Public Administration",
+        "9": "Other / Miscellaneous Activities",
+        "10": "Financial Services, Banking, Securities & Asset Management",
+        "11": "Virtual Assets, Online Trading Platforms, Money Services, FX & Remittance",
+        "12": "Precious Metals, Gems, Mining & High-Value Goods Dealers",
+        "13": "Lawyers, Notaries, Accounting, Audit & Corporate Services",
+        "14": "Construction, Engineering & Real Estate (Agents/Brokers/Developers)",
+        "15": "NPOs, NGOs & Charities",
+        "16": "Shipping, Maritime & Port Services",
+    }),
+    ("yourFinancialBackgro", "22WhereWillTheMoneyY", "source_of_funds", "text", {
+        "1": "Salary", "2": "Business Income", "3": "Savings", "4": "Investments",
+        "5": "Pension", "6": "Inheritance", "7": "Loan", "8": "Other",
+    }),
+    ("yourFinancialBackgro", "whatIsYourAnnualInco", "annual_income", "text", {
+        "1": "Below USD 10,000", "2": "10,000-50,000", "3": "50,000-250,000",
+        "4": "250,000-500,000", "5": "Above 500,000",
+    }),
+    ("yourFinancialBackgro", "whatIsYourTotalLiqui", "total_liquid_wealth", "text", {
+        "1": "Below USD 2,000", "2": "2,000–10,000", "3": "10,000–50,000",
+        "4": "50,000–250,000", "5": "250,000–1,000,000", "6": "Above 1,000,000",
+    }),
+    ("yourFinancialBackgro", "doYouHaveATaxIdentif", "has_tin", "checkbox", _YES_NO),
+    ("yourFinancialBackgro", "enterTin", "tin", "text", None),
+    ("yourFinancialBackgro", "specifyReasonOfNotHa", "no_tin_reason", "text", {
+        "1": "My country of tax residence doesn't issue TINs",
+        "2": "I'm unable to obtain a TIN or equivalent number",
+        "3": "No TIN required",
+    }),
+    ("yourFinancialBackgro", "enterReason", "no_tin_explanation", "text", None),
+    ("yourFinancialBackgro", "crsSelfcertification", "crs_self_certification", "checkbox", None),
+    ("yourTradingExperienc", "haveYouTradedCfdsOrF", "traded_leveraged_products", "checkbox", _YES_NO),
+    ("yourTradingExperienc", "roughlyHowManyTrades", "trades_last_3_years", "text", {
+        "1": "<10", "2": "10-40", "3": "40-100", "4": "100+",
+    }),
+    ("yourTradingExperienc", "professionalOrEducat", "financial_markets_experience", "text", {
+        "1": "Work in financial services", "2": "Hold a qualification",
+        "3": "Both", "4": "Neither",
+    }),
+    ("yourTradingExperienc", "riskAcknowledgement", "risk_acknowledgement", "checkbox", None),
+]
+
 TIER_1_MARKER = "tier 1"
 
 # Sumsub idDocTypes used as proof of identity / proof of address.
@@ -136,7 +209,7 @@ SOURCE_POA = "poa"
 # TODO (pending: Sumsub dashboard): confirm these are the exact level names.
 SUMSUB_GEO_LOCATION_POA_LEVEL = "Geo Location POA"
 SUMSUB_SOW_LEVEL = "SOW"
-SUMSUB_LOW_MEDIUM_RISK_TAGS = {"low Risk", "medium Risk"}
+SUMSUB_LOW_MEDIUM_RISK_TAGS = {"low risk", "medium risk"}
 # Levels where the client gets verified / rejected in FXBO.
 FXBO_VERIFY_LEVELS = {SUMSUB_GEO_LOCATION_POA_LEVEL.lower(), SUMSUB_SOW_LEVEL.lower()}
 # Wait after Tier 1 is approved before moving to Tier 2, so Sumsub's workflow
@@ -150,16 +223,80 @@ FXBO_DOCS_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}{FX_BACK_OFFICE_SUBMIT_DOCUM
 FXBO_DOCS_LIST_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/documents"
 FXBO_HTTP_TIMEOUT = 30.0
 FXBO_DOC_TAG = "SUMSUB:{resource_id}"
-# TODO (pending: FXBO document type): Seychelles documents use the same FXBO
-#   document config as Daman (60). Change here if Seychelles needs its own.
-FXBO_SEYCHELLES_DOCUMENT_CONFIG_ID = CRM_APPLICANT_DOCUMENT_ID
+# FXBO document types (configs). Passport / ID, selfie and POA each go to
+# their own document type; every other approved document goes to config 60.
+FXBO_DOC_CONFIG_POI = 30
+FXBO_DOC_CONFIG_SELFIE = 62
+FXBO_DOC_CONFIG_POA = 31
+FXBO_DOC_CONFIG_OTHER = CRM_APPLICANT_DOCUMENT_ID
+
+# Data field keys of each FXBO document type, as named in its FXBO config.
+# TODO (pending: FXBO config keys): check the exact keys with
+#   GET /rest/documents/config/{id}; change them here if FXBO names them
+#   differently (e.g. "front_side" instead of "Front Side").
+FXBO_POI_FIELD_EXPIRY = "Date of expiry"  # meta: sets the document's expiresAt
+FXBO_POI_FIELD_NUMBER = "Document Number"  # meta: sets idNumber
+FXBO_POI_FIELD_TYPE = "Type"  # meta: sets idType
+FXBO_POI_FIELD_COUNTRY = "Country of issue"  # meta: sets user.custom_country_of_birth
+FXBO_POI_FIELD_FRONT = "Front Side"
+FXBO_POI_FIELD_BACK = "Back Side"
+FXBO_POA_FIELD_COUNTRY = "Country"  # meta: user.country, only if empty
+FXBO_POA_FIELD_CITY = "City"  # meta: user.city, only if empty
+FXBO_POA_FIELD_ADDRESS = "Address"  # meta: user.address, only if empty
+FXBO_POA_FIELD_POSTCODE = "Postal Code"  # meta: user.zipCode, only if empty
+FXBO_FIELD_FILE = "File"
+FXBO_FIELD_UPLOAD = "Upload"
+# Config 60 (other documents) keeps the keys it already works with.
+FXBO_OTHER_FIELD_FILE = "file"
+FXBO_OTHER_FIELD_UPLOAD = "upload"
+
+# Sumsub idDocType -> FXBO document type.
+SUMSUB_POI_DOC_TYPES = {"PASSPORT", "ID_CARD", "RESIDENCE_PERMIT", "DRIVERS"}
+SUMSUB_SELFIE_DOC_TYPES = {"SELFIE", "VIDEO_SELFIE"}
+
+# Sumsub idDocType -> the "Type" choice in the FXBO passport / ID config.
+FXBO_POI_TYPES = {
+    "PASSPORT": "passport",
+    "ID_CARD": "national id",
+    "RESIDENCE_PERMIT": "residence permit",
+    "DRIVERS": "driving license",
+}
+
+# File size limits from the FXBO configs (passport / ID and POA: 10MB).
+MAX_DOCUMENT_BYTES_BY_CONFIG = {
+    FXBO_DOC_CONFIG_POI: 10 * 1024 * 1024,
+    FXBO_DOC_CONFIG_POA: 10 * 1024 * 1024,
+}
+
+# Sumsub idDocType / idDocSubType -> the name shown in FXBO. Types not listed
+# use their Sumsub name in title case (e.g. "INCOME_SOURCE" -> "Income Source").
+SUMSUB_DOC_NAMES = {
+    "PASSPORT": "Passport",
+    "ID_CARD": "ID Card",
+    "DRIVERS": "Driving Licence",
+    "RESIDENCE_PERMIT": "Residence Permit",
+    "SELFIE": "Selfie",
+    "VIDEO_SELFIE": "Video Selfie",
+    "UTILITY_BILL": "Utility Bill",
+    "UTILITY_BILL2": "Utility Bill",
+    "BANK_STATEMENT": "Bank Statement",
+    "PROOF_OF_RESIDENCE": "Proof of Address",
+}
+SUMSUB_DOC_SIDES = {"FRONT_SIDE": "Front", "BACK_SIDE": "Back"}
 MAX_DOCUMENT_BYTES = 40 * 1024 * 1024
-FXBO_DOC_TAG_RE = re.compile(r"SUMSUB:(\S+) ")
+FXBO_DOC_TAG_RE = re.compile(r"SUMSUB:(\S+)(?= )")
 
 # FXBO document status follows the document's own Sumsub review result.
 FXBO_DOC_APPROVED = "approved"
 FXBO_DOC_DECLINED = "declined"
 FXBO_DOC_PENDING = "pending"
+FXBO_DOC_EXPIRED = "expired"
+FXBO_DOCS_UPDATE_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/documents/update"
+# Sumsub reject label for an expired document ("Applicant uploaded an expired
+# document", Sumsub docs: rejection-labels). With Ongoing document monitoring
+# on, Sumsub re-checks expiry dates daily and asks for a new document
+# (Resubmission requested) once one expires.
+SUMSUB_EXPIRED_LABEL = "EXPIRATION_DATE"
 
 
 def _use_seychelles_credentials() -> None:
@@ -189,7 +326,8 @@ def _level(app_one: dict) -> str:
     return (app_one.get("levelName") or "").strip().lower()
 
 
-def _tags(app_one: dict) -> set[str]:
+def _tags(app_one: dict) -> set:
+    """Applicant tags, lower-cased, so "Low Risk" and "low risk" both match."""
     return {
         str(tag).strip().casefold()
         for tag in (app_one.get("tags") or [])
@@ -197,15 +335,12 @@ def _tags(app_one: dict) -> set[str]:
     }
 
 
-
 def is_tier_1_approved(app_one: dict) -> bool:
     return is_tier_1_level(app_one.get("levelName")) and is_verified(app_one)
 
 
 def is_low_or_medium_risk(app_one: dict) -> bool:
-    return bool(
-        _tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS
-    )
+    return bool(_tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS)
 
 
 def fxbo_verification(app_one: dict) -> Optional[bool]:
@@ -308,6 +443,41 @@ def extract_verification_status(app_one: dict) -> str:
     if status == "completed":
         return (review.get("reviewResult") or {}).get("reviewAnswer") or status
     return status or NOT_APPLICABLE
+
+
+def _questionnaire_raw(app_one: dict, section: str, item: str) -> Any:
+    for q in reversed(app_one.get("questionnaires") or []):
+        items = ((q.get("sections") or {}).get(section) or {}).get("items") or {}
+        if item in items:
+            return (items.get(item) or {}).get("value")
+    return None
+
+
+def build_seychelles_questionnaire_body(app_one: dict) -> Optional[Dict[str, Any]]:
+    """The client's Sumsub questionnaire as an FXBO questionnaire (config 63).
+
+    None when the applicant has no questionnaire. Option values are sent as
+    their titles (e.g. "1" -> "Employed"); a multi-select as "Salary, Savings".
+    """
+    if not app_one.get("questionnaires"):
+        return None
+    answers = []
+    for section, item, field, typ, titles in SEYCHELLES_QUESTIONNAIRE_FIELDS:
+        raw = _questionnaire_raw(app_one, section, item)
+        values = raw if isinstance(raw, list) else str(raw).split(",") if raw else []
+        values = [str(v).strip() for v in values if str(v).strip()]
+        if typ == "checkbox":
+            value = values[0] if values else None
+            if titles:
+                value = titles.get(value) == "Yes"
+            answers.append(answer(field, value, chk=True))
+        else:
+            answers.append(answer(field, ", ".join((titles or {}).get(v, v) for v in values)))
+    return {
+        "user": _crm_user_id(app_one),
+        "configId": FXBO_SEYCHELLES_QUESTIONNAIRE_CONFIG_ID,
+        "sections": [{"title": FXBO_SEYCHELLES_QUESTIONNAIRE_TITLE, "answers": answers}],
+    }
 
 
 def build_seychelles_payload(
@@ -437,13 +607,133 @@ async def _sumsub_request(method: str, request_target: str) -> httpx.Response:
 
 
 def _document_extension(content_type: str, file_name: Optional[str]) -> str:
+    """File extension from the original file name, else the content type."""
     if file_name and "." in file_name:
-        return ""
+        return "." + file_name.rsplit(".", 1)[-1].lower()
     ctype = (content_type or "").lower()
     for marker, ext in (("pdf", ".pdf"), ("png", ".png"), ("gif", ".gif"), ("jp", ".jpg")):
         if marker in ctype:
             return ext
     return ".pdf"
+
+
+def fxbo_document_config(doc_type: Optional[str]) -> int:
+    """FXBO document type for a Sumsub idDocType."""
+    if doc_type in SUMSUB_POI_DOC_TYPES:
+        return FXBO_DOC_CONFIG_POI
+    if doc_type in SUMSUB_SELFIE_DOC_TYPES:
+        return FXBO_DOC_CONFIG_SELFIE
+    if doc_type in POA_DOC_TYPES:
+        return FXBO_DOC_CONFIG_POA
+    return FXBO_DOC_CONFIG_OTHER
+
+
+def sumsub_document_name(item: dict) -> str:
+    """What the document is, e.g. "Passport" or "ID Card - Front"."""
+    id_doc_def = item.get("idDocDef") or {}
+    doc_type = id_doc_def.get("idDocType") or item.get("source") or ""
+    name = SUMSUB_DOC_NAMES.get(doc_type) or doc_type.replace("_", " ").title() or "Document"
+    side = SUMSUB_DOC_SIDES.get(id_doc_def.get("idDocSubType") or "")
+    return f"{name} - {side}" if side else name
+
+
+def _parse_sumsub_date(value: Any) -> Optional[date]:
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def sumsub_id_doc(item: dict, app_one: dict) -> dict:
+    """The data Sumsub read from this document (its info.idDocs[] entry).
+
+    Matched on document type, and on country when both sides have one.
+    """
+    id_doc_def = item.get("idDocDef") or {}
+    doc_type = id_doc_def.get("idDocType")
+    country = id_doc_def.get("country")
+    if not doc_type:
+        return {}
+    for doc in (app_one.get("info") or {}).get("idDocs") or []:
+        if doc.get("idDocType") != doc_type:
+            continue
+        if country and doc.get("country") and doc["country"] != country:
+            continue
+        return doc
+    return {}
+
+
+def sumsub_document_valid_until(item: dict, app_one: dict) -> Optional[date]:
+    """Expiry date Sumsub read from this document.
+
+    extendedValidUntil (a prolonged document) wins over validUntil; a termless
+    document has no expiry.
+    """
+    doc = sumsub_id_doc(item, app_one)
+    if not doc or doc.get("termless") is True:
+        return None
+    return _parse_sumsub_date(doc.get("extendedValidUntil") or doc.get("validUntil"))
+
+
+def is_document_expired(item: dict) -> bool:
+    """Expired in Sumsub: the document was rejected with EXPIRATION_DATE."""
+    labels = (item.get("reviewResult") or {}).get("rejectLabels") or []
+    return SUMSUB_EXPIRED_LABEL in labels
+
+
+def _file_value(file_name: str, payload: bytes) -> Dict[str, Any]:
+    return {"value": {"name": file_name, "file": base64.b64encode(payload).decode("ascii")}}
+
+
+def fxbo_document_data(
+    config_id: int, files: List[tuple], item: dict, app_one: dict
+) -> Dict[str, Any]:
+    """The "data" of an FXBO document, filled for its document type.
+
+    files: (idDocSubType, file name, bytes) of every image of this document;
+    for passport / ID the front and back sides go to their own fields.
+    """
+    if config_id == FXBO_DOC_CONFIG_POI:
+        doc_type = (item.get("idDocDef") or {}).get("idDocType")
+        id_doc = sumsub_id_doc(item, app_one)
+        data: Dict[str, Any] = {FXBO_FIELD_UPLOAD: {"value": True}}
+        for side, file_name, payload in files:
+            field = FXBO_POI_FIELD_BACK if side == "BACK_SIDE" else FXBO_POI_FIELD_FRONT
+            data[field] = _file_value(file_name, payload)
+        valid_until = sumsub_document_valid_until(item, app_one)
+        if valid_until:
+            data[FXBO_POI_FIELD_EXPIRY] = {"value": valid_until.isoformat()}
+        if id_doc.get("number"):
+            data[FXBO_POI_FIELD_NUMBER] = {"value": str(id_doc["number"])}
+        if FXBO_POI_TYPES.get(doc_type):
+            data[FXBO_POI_FIELD_TYPE] = {"value": FXBO_POI_TYPES[doc_type]}
+        country = alpha3_to_alpha2((item.get("idDocDef") or {}).get("country") or id_doc.get("country"))
+        if country:
+            data[FXBO_POI_FIELD_COUNTRY] = {"value": country}
+        return data
+
+    if config_id == FXBO_DOC_CONFIG_OTHER:
+        _, file_name, payload = files[0]
+        return {
+            FXBO_OTHER_FIELD_FILE: _file_value(file_name, payload),
+            FXBO_OTHER_FIELD_UPLOAD: {"value": True},
+        }
+
+    _, file_name, payload = files[0]
+    data = {FXBO_FIELD_FILE: _file_value(file_name, payload), FXBO_FIELD_UPLOAD: {"value": True}}
+    if config_id == FXBO_DOC_CONFIG_POA:
+        # Address read from the POA document, else the applicant's address.
+        address = sumsub_id_doc(item, app_one).get("address") or next(
+            iter((app_one.get("info") or {}).get("addresses") or []), {}
+        )
+        fields = {
+            FXBO_POA_FIELD_COUNTRY: alpha3_to_alpha2(address.get("country")),
+            FXBO_POA_FIELD_CITY: address.get("town"),
+            FXBO_POA_FIELD_ADDRESS: address.get("formattedAddress") or address.get("street"),
+            FXBO_POA_FIELD_POSTCODE: address.get("postCode"),
+        }
+        data.update({key: {"value": value} for key, value in fields.items() if value})
+    return data
 
 
 def fxbo_document_status(item: dict) -> str:
@@ -482,15 +772,27 @@ async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
 
     existing: Dict[str, dict] = {}
     for doc in resp.json() or []:
-        match = FXBO_DOC_TAG_RE.search(str((doc or {}).get("description") or ""))
-        if match:
-            existing[match.group(1)] = {"id": doc.get("id"), "status": doc.get("status")}
+        # A passport / ID document carries one tag per side.
+        for resource_id in FXBO_DOC_TAG_RE.findall(str((doc or {}).get("description") or "")):
+            existing[resource_id] = {"id": doc.get("id"), "status": doc.get("status")}
     return existing
 
 
-async def _set_fxbo_document_status(fxbo_doc_id: int, status: str, decline_reason: str) -> None:
-    """Approve or decline an existing FXBO document."""
-    if status == FXBO_DOC_APPROVED:
+async def _set_fxbo_document_status(
+    fxbo_doc_id: int, status: str, decline_reason: str, crm_user_id: Optional[int] = None
+) -> None:
+    """Approve, decline or expire an existing FXBO document."""
+    method = "patch"
+    if status == FXBO_DOC_EXPIRED:
+        # FXBO has no expire endpoint: the status is set through documents/update.
+        method = "post"
+        url, body = FXBO_DOCS_UPDATE_URL, {
+            "id": fxbo_doc_id,
+            "user": crm_user_id,
+            "status": FXBO_DOC_EXPIRED,
+            "comment": "Expired in Sumsub",
+        }
+    elif status == FXBO_DOC_APPROVED:
         url, body = f"{FXBO_DOCS_LIST_URL}/{fxbo_doc_id}/approve", {"comment": "Approved in Sumsub"}
     elif status == FXBO_DOC_DECLINED:
         url, body = f"{FXBO_DOCS_LIST_URL}/{fxbo_doc_id}/decline", {
@@ -501,7 +803,7 @@ async def _set_fxbo_document_status(fxbo_doc_id: int, status: str, decline_reaso
         return
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
-            resp = await client.patch(
+            resp = await getattr(client, method)(
                 url,
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
@@ -517,23 +819,25 @@ async def _set_fxbo_document_status(fxbo_doc_id: int, status: str, decline_reaso
 
 async def _upload_document_to_fxbo(
     crm_user_id: int,
-    resource_id: str,
-    label: str,
-    file_name: str,
-    payload: bytes,
-    status: str = FXBO_DOC_PENDING,
+    resource_ids: List[str],
+    config_id: int,
+    name: str,
+    data: Dict[str, Any],
+    expires_at: Optional[date] = None,
 ) -> None:
-    body = {
+    """Upload an approved Sumsub document to its FXBO document type."""
+    tags = " ".join(FXBO_DOC_TAG.format(resource_id=rid) for rid in resource_ids)
+    body: Dict[str, Any] = {
         "user": crm_user_id,
-        "config": FXBO_SEYCHELLES_DOCUMENT_CONFIG_ID,
-        "status": status,
-        "description": f"{FXBO_DOC_TAG.format(resource_id=resource_id)} {label}: {file_name}",
+        "config": config_id,
+        "status": FXBO_DOC_APPROVED,
+        "description": f"{tags} {name}",
         "isUploadedByClient": True,
-        "data": {
-            "file": {"value": {"name": file_name, "file": base64.b64encode(payload).decode("ascii")}},
-            "upload": {"value": True},
-        },
+        "data": data,
     }
+    if expires_at:
+        # FXBO knows when the document expires (Sumsub's validUntil).
+        body["expiresAt"] = f"{expires_at.isoformat()} 00:00:00"
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
             resp = await client.post(
@@ -551,14 +855,22 @@ async def _upload_document_to_fxbo(
 
 
 async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
-    """Copy every active Sumsub document to FXBO without saving it anywhere.
+    """Copy every approved Sumsub document to FXBO without saving it anywhere.
 
-    Each file is uploaded once, with the FXBO status matching its Sumsub result
-    (GREEN -> approved, RED -> declined, otherwise pending). On later events a
-    document already in FXBO is approved or declined when Sumsub's decision
-    changes. Failures are logged per document and never stop the rest.
+    Only documents approved (GREEN) in Sumsub are uploaded, once each, as
+    approved, to their own FXBO document type (passport / ID, selfie, POA,
+    else config 60) and named after what they are (e.g. "Passport"). A
+    document already in FXBO follows Sumsub: approved, declined, or expired
+    once it expires (e.g. an old ID after the client uploads a new one).
+    Failures are logged per document and never stop the rest.
     """
-    counts = {"uploaded": 0, "already_in_fxbo": 0, "status_updated": 0, "failed": 0}
+    counts = {
+        "uploaded": 0,
+        "already_in_fxbo": 0,
+        "status_updated": 0,
+        "not_approved": 0,
+        "failed": 0,
+    }
     aid = app_one.get("id")
     inspection_id = app_one.get("inspectionId")
     if not inspection_id:
@@ -579,19 +891,25 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         counts["failed"] = 1
         return counts
 
+    new_documents: Dict[tuple, List[dict]] = {}
     for item in items:
         resource_id = str(item.get("id") or "").strip()
-        if not resource_id or item.get("deactivated") is True:
+        if not resource_id:
             continue
-        status = fxbo_document_status(item)
         in_fxbo = existing.get(resource_id)
+        expired = is_document_expired(item)
+        deactivated = item.get("deactivated") is True
+        # A deactivated document is only looked at to expire its FXBO copy.
+        if deactivated and not (in_fxbo and expired):
+            continue
+        status = FXBO_DOC_EXPIRED if expired else fxbo_document_status(item)
         if in_fxbo:
             counts["already_in_fxbo"] += 1
             # Sumsub's decision changed: move the FXBO document to match.
             if status != FXBO_DOC_PENDING and in_fxbo.get("status") != status and in_fxbo.get("id"):
                 try:
                     await _set_fxbo_document_status(
-                        in_fxbo["id"], status, _sumsub_document_decline_reason(item)
+                        in_fxbo["id"], status, _sumsub_document_decline_reason(item), crm_user_id
                     )
                     counts["status_updated"] += 1
                 except AppError as e:
@@ -601,33 +919,58 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
                     )
             continue
 
-        id_doc_def = item.get("idDocDef") or {}
-        doc_type = id_doc_def.get("idDocType") or item.get("source") or "DOCUMENT"
-        doc_subtype = id_doc_def.get("idDocSubType")
-        label = f"{doc_type}/{doc_subtype}" if doc_subtype else doc_type
-        original_name = (item.get("fileMetadata") or {}).get("fileName")
+        # Only documents approved in Sumsub go to FXBO.
+        if status != FXBO_DOC_APPROVED:
+            counts["not_approved"] += 1
+            continue
 
+        # The front and back of one passport / ID become one FXBO document.
+        id_doc_def = item.get("idDocDef") or {}
+        doc_type = id_doc_def.get("idDocType")
+        if doc_type in SUMSUB_POI_DOC_TYPES:
+            key = ("poi", doc_type, id_doc_def.get("country"), item.get("attemptId"))
+        else:
+            key = ("one", resource_id)
+        new_documents.setdefault(key, []).append(item)
+
+    for doc_items in new_documents.values():
+        first = doc_items[0]
+        resource_ids = [str(i.get("id")) for i in doc_items]
+        doc_type = (first.get("idDocDef") or {}).get("idDocType")
+        config_id = fxbo_document_config(doc_type)
+        max_bytes = MAX_DOCUMENT_BYTES_BY_CONFIG.get(config_id, MAX_DOCUMENT_BYTES)
+        # A passport / ID is named after the document, not one of its sides.
+        name = SUMSUB_DOC_NAMES.get(doc_type, "") if config_id == FXBO_DOC_CONFIG_POI else ""
+        name = name or sumsub_document_name(first)
         try:
-            doc_resp = await _sumsub_request(
-                "GET",
-                SUMSUB_IMAGE_DOCUMENT_PATH.format(
-                    inspectionId=inspection_id, imageId=resource_id
-                ),
-            )
-            if doc_resp.status_code != 200:
-                raise AppError(f"Sumsub returned {doc_resp.status_code}", 502)
-            payload = doc_resp.content or b""
-            if len(payload) > MAX_DOCUMENT_BYTES:
-                raise AppError("Document exceeds 40MB limit.", 400)
-            file_name = original_name or resource_id
-            file_name += _document_extension(doc_resp.headers.get("Content-Type", ""), original_name)
+            files = []
+            for i in doc_items:
+                doc_resp = await _sumsub_request(
+                    "GET",
+                    SUMSUB_IMAGE_DOCUMENT_PATH.format(inspectionId=inspection_id, imageId=i.get("id")),
+                )
+                if doc_resp.status_code != 200:
+                    raise AppError(f"Sumsub returned {doc_resp.status_code}", 502)
+                payload = doc_resp.content or b""
+                if len(payload) > max_bytes:
+                    raise AppError(f"Document exceeds {max_bytes // (1024 * 1024)}MB limit.", 400)
+                file_name = sumsub_document_name(i) + _document_extension(
+                    doc_resp.headers.get("Content-Type", ""),
+                    (i.get("fileMetadata") or {}).get("fileName"),
+                )
+                files.append(((i.get("idDocDef") or {}).get("idDocSubType"), file_name, payload))
             await _upload_document_to_fxbo(
-                crm_user_id, resource_id, label, file_name, payload, status
+                crm_user_id,
+                resource_ids,
+                config_id,
+                name,
+                fxbo_document_data(config_id, files, first, app_one),
+                sumsub_document_valid_until(first, app_one),
             )
             counts["uploaded"] += 1
         except AppError as e:
             counts["failed"] += 1
-            logger.error("Seychelles: document %s of %s not synced: %s", resource_id, aid, e)
+            logger.error("Seychelles: document %s of %s not synced: %s", resource_ids, aid, e)
 
     logger.info("Seychelles: documents for %s: %s", aid, counts)
     return counts
@@ -766,6 +1109,21 @@ async def sync_seychelles_applicant(
     #   `if is_verified(app_one):`.
     documents = await sync_seychelles_documents(app_one)
 
+    # 2b) Questionnaire answers to the FXBO questionnaire, once Tier 1 is
+    #     approved (the questionnaire is final then). Sent on that review and
+    #     on a manual /sync only, so it is not posted again on every event.
+    # TODO (later): Sumsub retries of the same review post it again; remember
+    #   it was sent (e.g. a flag on sumsub_applicants) to send it only once.
+    questionnaire_sent = False
+    if is_tier_1_approved(app_one) and event_type in ("applicantReviewed", "manualSync"):
+        questionnaire = build_seychelles_questionnaire_body(app_one)
+        if questionnaire:
+            try:
+                await post_to_crm_questionnaire(questionnaire)
+                questionnaire_sent = True
+            except (AppError, httpx.HTTPError) as e:
+                logger.error("Seychelles: questionnaire of %s not sent to FXBO: %s", aid, e)
+
     # 3) Level move in Sumsub (Tier 1 -> Tier 2 only). A failure is raised after the FXBO update so
     #    Sumsub retries the webhook (every step is safe to repeat).
     move_reason: Optional[str] = None
@@ -818,6 +1176,7 @@ async def sync_seychelles_applicant(
         "fxbo_verified": result["fxbo_verified"],
         "synced": result["body"],
         "documents": documents,
+        "questionnaire_sent": questionnaire_sent,
         "moved_to_tier_2": moved,
         "move_reason": move_reason,
     }
@@ -959,7 +1318,7 @@ async def api_seychelles_change_level(data: SeychellesChangeLevel):
     if not aid:
         raise AppError("Missing applicantId.", 400, safe_to_show=True)
 
-    await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
+    #await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
     _use_seychelles_credentials()
     await move_to_tier_2(aid)
     return JSONResponse(
