@@ -133,6 +133,9 @@ Q_ITEM_COUNTRY_OF_RESIDENCE = "countryOfResidence"
 # its fields are in docs/seychelles-questionnaire.yaml.
 FXBO_SEYCHELLES_QUESTIONNAIRE_CONFIG_ID = 63
 FXBO_SEYCHELLES_QUESTIONNAIRE_TITLE = "Seychelles Sumsub Questionnaire"
+FXBO_APPLICATIONS_LIST_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/applications"
+# "type" filter of POST /rest/applications for questionnaires.
+FXBO_APPLICATION_TYPE_QUESTIONNAIRE = "questionnaire"
 
 _YES_NO = {"1": "Yes", "2": "No"}
 # (Sumsub section, Sumsub item, FXBO field, "text" / "checkbox", option titles).
@@ -480,6 +483,63 @@ def build_seychelles_questionnaire_body(app_one: dict) -> Optional[Dict[str, Any
     }
 
 
+def should_send_questionnaire(app_one: dict) -> bool:
+    """The questionnaire is final once Tier 1 is approved or the client has
+    moved past Tier 1; only then does it go to FXBO."""
+    if not app_one.get("questionnaires"):
+        return False
+    return is_tier_1_approved(app_one) or not is_tier_1_level(app_one.get("levelName"))
+
+
+async def _fxbo_has_seychelles_questionnaire(crm_user_id: int) -> bool:
+    """Whether FXBO already has this client's questionnaire 63."""
+    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+        try:
+            resp = await client.post(
+                FXBO_APPLICATIONS_LIST_URL,
+                params={"version": FX_BACK_OFFICE_API_VERSION},
+                headers=_fxbo_headers(),
+                json={
+                    "user": crm_user_id,
+                    "type": FXBO_APPLICATION_TYPE_QUESTIONNAIRE,
+                    "orders": [{"field": "id", "direction": "DESC"}],
+                    "segment": {"limit": 500, "offset": 0},
+                },
+            )
+        except httpx.HTTPError as exc:
+            logger.error("Seychelles: FXBO application list transport error: %s", exc)
+            raise AppError("CRM sync error (transport).", 502, safe_to_show=True)
+    if resp.status_code != 200:
+        logger.error("Seychelles: FXBO application list %s: %s", resp.status_code, resp.text)
+        raise AppError(f"CRM application list rejected: {resp.text}", 502, safe_to_show=True)
+    return any(
+        (a or {}).get("configId") == FXBO_SEYCHELLES_QUESTIONNAIRE_CONFIG_ID
+        for a in resp.json() or []
+    )
+
+
+async def sync_seychelles_questionnaire(app_one: dict) -> bool:
+    """Send the questionnaire to FXBO questionnaire 63 once. True when sent now.
+
+    Failures are logged and never stop the rest of the sync.
+    """
+    aid = app_one.get("id")
+    if not should_send_questionnaire(app_one):
+        return False
+    body = build_seychelles_questionnaire_body(app_one)
+    if not body:
+        return False
+    try:
+        if await _fxbo_has_seychelles_questionnaire(body["user"]):
+            return False
+        await post_to_crm_questionnaire(body)
+        logger.info("Seychelles: questionnaire of %s sent to FXBO", aid)
+        return True
+    except (AppError, httpx.HTTPError) as e:
+        logger.error("Seychelles: questionnaire of %s not sent to FXBO: %s", aid, e)
+        return False
+
+
 def build_seychelles_payload(
     app_one: dict, level_name_for_fxbo: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -753,28 +813,41 @@ def _sumsub_document_decline_reason(item: dict) -> str:
     return str(reason)[:255]
 
 
+# POST /rest/documents requires "status" (one value) and "orders", so the
+# client's documents are listed once per status.
+FXBO_DOC_LIST_STATUSES = ("approved", "pending", "declined", "rejected", "expired")
+
+
 async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
     """The client's FXBO documents uploaded by this sync, by Sumsub resource id."""
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
-        try:
-            resp = await client.post(
-                FXBO_DOCS_LIST_URL,
-                params={"version": FX_BACK_OFFICE_API_VERSION},
-                headers=_fxbo_headers(),
-                json={"userIds": [crm_user_id], "segment": {"limit": 500, "offset": 0}},
-            )
-        except httpx.HTTPError as exc:
-            logger.error("Seychelles: FXBO document list transport error: %s", exc)
-            raise AppError("CRM sync error (transport).", 502, safe_to_show=True)
-    if resp.status_code != 200:
-        logger.error("Seychelles: FXBO document list %s: %s", resp.status_code, resp.text)
-        raise AppError(f"CRM document list rejected: {resp.text}", 502, safe_to_show=True)
-
     existing: Dict[str, dict] = {}
-    for doc in resp.json() or []:
-        # A passport / ID document carries one tag per side.
-        for resource_id in FXBO_DOC_TAG_RE.findall(str((doc or {}).get("description") or "")):
-            existing[resource_id] = {"id": doc.get("id"), "status": doc.get("status")}
+    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+        for status in FXBO_DOC_LIST_STATUSES:
+            try:
+                resp = await client.post(
+                    FXBO_DOCS_LIST_URL,
+                    params={"version": FX_BACK_OFFICE_API_VERSION},
+                    headers=_fxbo_headers(),
+                    json={
+                        "userIds": [crm_user_id],
+                        "status": status,
+                        "orders": [{"field": "createdAt", "direction": "DESC"}],
+                        "segment": {"limit": 500, "offset": 0},
+                    },
+                )
+            except httpx.HTTPError as exc:
+                logger.error("Seychelles: FXBO document list transport error: %s", exc)
+                raise AppError("CRM sync error (transport).", 502, safe_to_show=True)
+            if resp.status_code != 200:
+                logger.error(
+                    "Seychelles: FXBO document list (%s) %s: %s", status, resp.status_code, resp.text
+                )
+                raise AppError(f"CRM document list rejected: {resp.text}", 502, safe_to_show=True)
+
+            for doc in resp.json() or []:
+                # A passport / ID document carries one tag per side.
+                for resource_id in FXBO_DOC_TAG_RE.findall(str((doc or {}).get("description") or "")):
+                    existing[resource_id] = {"id": doc.get("id"), "status": doc.get("status")}
     return existing
 
 
@@ -1109,20 +1182,9 @@ async def sync_seychelles_applicant(
     #   `if is_verified(app_one):`.
     documents = await sync_seychelles_documents(app_one)
 
-    # 2b) Questionnaire answers to the FXBO questionnaire, once Tier 1 is
-    #     approved (the questionnaire is final then). Sent on that review and
-    #     on a manual /sync only, so it is not posted again on every event.
-    # TODO (later): Sumsub retries of the same review post it again; remember
-    #   it was sent (e.g. a flag on sumsub_applicants) to send it only once.
-    questionnaire_sent = False
-    if is_tier_1_approved(app_one) and event_type in ("applicantReviewed", "manualSync"):
-        questionnaire = build_seychelles_questionnaire_body(app_one)
-        if questionnaire:
-            try:
-                await post_to_crm_questionnaire(questionnaire)
-                questionnaire_sent = True
-            except (AppError, httpx.HTTPError) as e:
-                logger.error("Seychelles: questionnaire of %s not sent to FXBO: %s", aid, e)
+    # 2b) Questionnaire answers to FXBO questionnaire 63, once: from the
+    #     first event after Tier 1 is approved, unless FXBO already has it.
+    questionnaire_sent = await sync_seychelles_questionnaire(app_one)
 
     # 3) Level move in Sumsub (Tier 1 -> Tier 2 only). A failure is raised after the FXBO update so
     #    Sumsub retries the webhook (every step is safe to repeat).
@@ -1191,9 +1253,8 @@ async def resync_seychelles_statuses(
     sandbox_mode: bool = False,
     webhook_level_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Statuses only: the applicant row and the FXBO profile fields.
-
-    No documents and no level move.
+    """Everything except the level move: the applicant row, any document or
+    questionnaire not in FXBO yet, and the FXBO profile fields.
     """
     aid = (applicant_id or "").strip()
     if not aid:
@@ -1214,14 +1275,18 @@ async def resync_seychelles_statuses(
         correlation_id=correlation_id,
         sandbox_mode=sandbox_mode,
     )
+    documents = await sync_seychelles_documents(app_one)
+    questionnaire_sent = await sync_seychelles_questionnaire(app_one)
     result = build_seychelles_payload(app_one)
     await post_to_crm_update_user(result["body"])
 
-    logger.info("Seychelles applicant %s statuses resynced (event=%s)", aid, event_type)
+    logger.info("Seychelles applicant %s resynced (event=%s)", aid, event_type)
     return {
         "status": "synced",
         "fxbo_verified": result["fxbo_verified"],
         "synced": result["body"],
+        "documents": documents,
+        "questionnaire_sent": questionnaire_sent,
     }
 
 
@@ -1279,7 +1344,7 @@ async def api_seychelles_level_changed(
 async def api_seychelles_tag_changed(
     data: SeychellesWebhook, db: AsyncSession = Depends(get_db)
 ):
-    """applicantTagsChanged: resync the applicant's statuses only."""
+    """applicantTagsChanged: resync everything except the level move."""
     result = await resync_seychelles_statuses(
         db,
         data.applicantId,
