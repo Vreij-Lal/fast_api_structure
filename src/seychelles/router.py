@@ -15,6 +15,7 @@ is never saved: it is read live from Sumsub and only its values go to FXBO.
 """
 import asyncio
 import base64
+from collections import defaultdict
 import hashlib
 import hmac
 import re
@@ -107,12 +108,21 @@ FXBO_COUNTRY_OF_RESIDENCE = "country"
 # /rest/users/update. The swagger exposes both flags, so both are sent.
 FXBO_IS_VERIFIED = "isVerified"
 FXBO_VERIFIED = "verified"
+# Regulatory information, sent as top-level user fields like the Daman PEP sync
+# (src/crm/service.py sync_user_pep_status): "pep" and "riskLevel".
+FXBO_PEP = "pep"
+FXBO_RISK_LEVEL = "riskLevel"
+# Sumsub risk tag -> FXBO riskLevel.
+# TODO (pending: FXBO values): confirm the values FXBO's risk dropdown uses.
+SUMSUB_RISK_TAG_TO_FXBO = {
+    "low risk": "low",
+    "medium risk": "medium",
+    "high risk": "high",
+}
 # FXBO custom fields (created in FXBO admin; custom_sumsub_reject_label is the
 # same field the Daman sync uses). Names must match FXBO exactly.
-# TODO (pending: manager decision): risk score. FXBO also has its own
-#   "riskLevel" field. To use it instead of the custom field, send the value
-#   under "riskLevel" where the body is built in build_seychelles_payload()
-#   (and map the score to FXBO's levels, e.g. Low/Medium/High, if required).
+# The questionnaire risk score goes to a custom field; the risk level (Sumsub
+# risk tag) goes to FXBO's own "riskLevel" (see FXBO_RISK_LEVEL).
 FXBO_CF_RISK_SCORE = "custom_sumsub_risk_score"
 FXBO_CF_LEVEL_NAME = "custom_sumsub_level_name"
 FXBO_CF_VERIFICATION_STATUS = "custom_sumsub_verification_status"
@@ -128,6 +138,7 @@ SC_TIER1_REJECTED = "Rejected"
 Q_SECTION_ABOUT_YOU = "aboutYou"
 Q_ITEM_NATIONALITY = "nationality"
 Q_ITEM_COUNTRY_OF_RESIDENCE = "countryOfResidence"
+Q_ITEM_PEP = "areYouAPoliticallyEx"
 
 # FXBO questionnaire (application) for the Seychelles Sumsub questionnaire;
 # its fields are in docs/seychelles-questionnaire.yaml.
@@ -233,29 +244,29 @@ FXBO_DOC_CONFIG_SELFIE = 62
 FXBO_DOC_CONFIG_POA = 31
 FXBO_DOC_CONFIG_OTHER = CRM_APPLICANT_DOCUMENT_ID
 
-# Data field keys of each FXBO document type, as named in its FXBO config.
-# TODO (pending: FXBO config keys): check the exact keys with
-#   GET /rest/documents/config/{id}; change them here if FXBO names them
-#   differently (e.g. "front_side" instead of "Front Side").
-FXBO_POI_FIELD_EXPIRY = "Date of expiry"  # meta: sets the document's expiresAt
-FXBO_POI_FIELD_NUMBER = "Document Number"  # meta: sets idNumber
-FXBO_POI_FIELD_TYPE = "Type"  # meta: sets idType
-FXBO_POI_FIELD_COUNTRY = "Country of issue"  # meta: sets user.custom_country_of_birth
-FXBO_POI_FIELD_FRONT = "Front Side"
-FXBO_POI_FIELD_BACK = "Back Side"
-FXBO_POA_FIELD_COUNTRY = "Country"  # meta: user.country, only if empty
-FXBO_POA_FIELD_CITY = "City"  # meta: user.city, only if empty
-FXBO_POA_FIELD_ADDRESS = "Address"  # meta: user.address, only if empty
-FXBO_POA_FIELD_POSTCODE = "Postal Code"  # meta: user.zipCode, only if empty
-FXBO_FIELD_FILE = "File"
-FXBO_FIELD_UPLOAD = "Upload"
-# Config 60 (other documents) keeps the keys it already works with.
-FXBO_OTHER_FIELD_FILE = "file"
-FXBO_OTHER_FIELD_UPLOAD = "upload"
+# Data field keys of each FXBO document type: FXBO turns each field label of
+# the config into a snake_case key ("Front Side" -> "front_side"), as its
+# validation errors show.
+FXBO_POI_FIELD_EXPIRY = "date_of_expiry"  # meta: sets the document's expiresAt
+FXBO_POI_FIELD_NUMBER = "document_number"  # meta: sets idNumber
+FXBO_POI_FIELD_TYPE = "type"  # meta: sets idType
+FXBO_POI_FIELD_COUNTRY = "country_of_issue"  # meta: sets user.custom_country_of_birth
+FXBO_POI_FIELD_FRONT = "front_side"
+FXBO_POI_FIELD_BACK = "back_side"
+FXBO_POA_FIELD_COUNTRY = "country"  # meta: user.country, only if empty
+FXBO_POA_FIELD_CITY = "city"  # meta: user.city, only if empty
+FXBO_POA_FIELD_ADDRESS = "address"  # meta: user.address, only if empty
+FXBO_POA_FIELD_POSTCODE = "postal_code"  # meta: user.zipCode, only if empty
+FXBO_FIELD_FILE = "file"
+FXBO_FIELD_UPLOAD = "upload"
+FXBO_OTHER_FIELD_FILE = FXBO_FIELD_FILE
+FXBO_OTHER_FIELD_UPLOAD = FXBO_FIELD_UPLOAD
 
 # Sumsub idDocType -> FXBO document type.
 SUMSUB_POI_DOC_TYPES = {"PASSPORT", "ID_CARD", "RESIDENCE_PERMIT", "DRIVERS"}
 SUMSUB_SELFIE_DOC_TYPES = {"SELFIE", "VIDEO_SELFIE"}
+# Images Sumsub takes during liveness are the selfie, whatever their type.
+SUMSUB_SELFIE_SOURCES = {"liveness"}
 
 # Sumsub idDocType -> the "Type" choice in the FXBO passport / ID config.
 FXBO_POI_TYPES = {
@@ -302,6 +313,13 @@ FXBO_DOCS_UPDATE_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/documents/updat
 SUMSUB_EXPIRED_LABEL = "EXPIRATION_DATE"
 
 
+# One sync at a time per applicant: Sumsub often sends two webhooks for the same
+# client at once (e.g. review + tag changed), and both would see the
+# questionnaire / documents as missing and send them twice. The app runs in a
+# single uvicorn process, so an in-memory lock is enough.
+_applicant_locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
 def _use_seychelles_credentials() -> None:
     sumsub_token.set(settings.daman_seychelles_sumsub_app_token)
     sumsub_secret.set(settings.daman_seychelles_sumsub_secret)
@@ -344,6 +362,24 @@ def is_tier_1_approved(app_one: dict) -> bool:
 
 def is_low_or_medium_risk(app_one: dict) -> bool:
     return bool(_tags(app_one) & SUMSUB_LOW_MEDIUM_RISK_TAGS)
+
+
+def fxbo_risk_level(app_one: dict) -> Optional[str]:
+    """FXBO riskLevel from the applicant's Sumsub risk tag; None when untagged.
+
+    The highest risk wins if Sumsub has more than one risk tag.
+    """
+    tags = _tags(app_one)
+    for tag in ("high risk", "medium risk", "low risk"):
+        if tag in tags:
+            return SUMSUB_RISK_TAG_TO_FXBO[tag]
+    return None
+
+
+def fxbo_pep(app_one: dict) -> Optional[bool]:
+    """PEP from the Seychelles questionnaire ("1" Yes / "2" No); None when unanswered."""
+    answer_value = _questionnaire_value(app_one, Q_SECTION_ABOUT_YOU, Q_ITEM_PEP)
+    return {"1": True, "2": False}.get(answer_value or "")
 
 
 def fxbo_verification(app_one: dict) -> Optional[bool]:
@@ -594,13 +630,21 @@ def build_seychelles_payload(
     # TODO (later): save the risk score to the database when it is first read
     #   (Tier 1) and read it from the database here, so every tier sends it
     #   even when Sumsub no longer returns the questionnaire score.
-    # TODO (pending: manager decision): or send as top-level "riskLevel".
     if risk_score is not None:
         body["customFields"][FXBO_CF_RISK_SCORE] = str(risk_score)
 
     tier_1 = tier_1_result(app_one)
     if tier_1:
         body["customFields"][FXBO_CF_SC_TIER1] = tier_1
+
+    # Regulatory information: risk level from the Sumsub risk tag and PEP from
+    # the questionnaire, like the Daman PEP sync. Only sent when known.
+    risk_level = fxbo_risk_level(app_one)
+    if risk_level:
+        body[FXBO_RISK_LEVEL] = risk_level
+    pep = fxbo_pep(app_one)
+    if pep is not None:
+        body[FXBO_PEP] = pep
 
     # Verify / reject in FXBO only on "SOW" or "Geo Location POA".
     fxbo_verified = fxbo_verification(app_one)
@@ -677,14 +721,14 @@ def _document_extension(content_type: str, file_name: Optional[str]) -> str:
     return ".pdf"
 
 
-def fxbo_document_config(doc_type: Optional[str]) -> int:
-    """FXBO document type for a Sumsub idDocType."""
+def fxbo_document_config(doc_type: Optional[str], source: Optional[str] = None) -> int:
+    """FXBO document type for a Sumsub idDocType (and image source)."""
     if doc_type in SUMSUB_POI_DOC_TYPES:
         return FXBO_DOC_CONFIG_POI
-    if doc_type in SUMSUB_SELFIE_DOC_TYPES:
-        return FXBO_DOC_CONFIG_SELFIE
     if doc_type in POA_DOC_TYPES:
         return FXBO_DOC_CONFIG_POA
+    if doc_type in SUMSUB_SELFIE_DOC_TYPES or source in SUMSUB_SELFIE_SOURCES:
+        return FXBO_DOC_CONFIG_SELFIE
     return FXBO_DOC_CONFIG_OTHER
 
 
@@ -760,6 +804,11 @@ def fxbo_document_data(
         for side, file_name, payload in files:
             field = FXBO_POI_FIELD_BACK if side == "BACK_SIDE" else FXBO_POI_FIELD_FRONT
             data[field] = _file_value(file_name, payload)
+        # FXBO's passport / ID config requires a back side; a one-sided
+        # document (e.g. a passport) sends its only image for both sides.
+        # TODO (FXBO config): make "Back Side" optional in config 30 and drop this.
+        if FXBO_POI_FIELD_BACK not in data and FXBO_POI_FIELD_FRONT in data:
+            data[FXBO_POI_FIELD_BACK] = data[FXBO_POI_FIELD_FRONT]
         valid_until = sumsub_document_valid_until(item, app_one)
         if valid_until:
             data[FXBO_POI_FIELD_EXPIRY] = {"value": valid_until.isoformat()}
@@ -1010,7 +1059,7 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         first = doc_items[0]
         resource_ids = [str(i.get("id")) for i in doc_items]
         doc_type = (first.get("idDocDef") or {}).get("idDocType")
-        config_id = fxbo_document_config(doc_type)
+        config_id = fxbo_document_config(doc_type, first.get("source"))
         max_bytes = MAX_DOCUMENT_BYTES_BY_CONFIG.get(config_id, MAX_DOCUMENT_BYTES)
         # A passport / ID is named after the document, not one of its sides.
         name = SUMSUB_DOC_NAMES.get(doc_type, "") if config_id == FXBO_DOC_CONFIG_POI else ""
@@ -1138,18 +1187,25 @@ async def save_seychelles_applicant(
 
 
 async def sync_seychelles_applicant(
+    session: AsyncSession, applicant_id: str, **kwargs: Any
+) -> Dict[str, Any]:
+    """Full sync, one at a time per applicant."""
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400, safe_to_show=True)
+    async with _applicant_locks[aid]:
+        return await _sync_seychelles_applicant(session, aid, **kwargs)
+
+
+async def _sync_seychelles_applicant(
     session: AsyncSession,
-    applicant_id: str,
+    aid: str,
     *,
     event_type: str,
     correlation_id: Optional[str] = None,
     sandbox_mode: bool = False,
     webhook_level_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    aid = (applicant_id or "").strip()
-    if not aid:
-        raise AppError("Missing applicant_id.", 400, safe_to_show=True)
-
     _use_seychelles_credentials()
     app_one = await fetch_sumsub_applicant(aid)
     # Sumsub's applicant data has no top-level "levelName": the current level is
@@ -1245,8 +1301,19 @@ async def sync_seychelles_applicant(
 
 
 async def resync_seychelles_statuses(
+    session: AsyncSession, applicant_id: str, **kwargs: Any
+) -> Dict[str, Any]:
+    """Everything except the level move, one at a time per applicant."""
+    aid = (applicant_id or "").strip()
+    if not aid:
+        raise AppError("Missing applicant_id.", 400, safe_to_show=True)
+    async with _applicant_locks[aid]:
+        return await _resync_seychelles_statuses(session, aid, **kwargs)
+
+
+async def _resync_seychelles_statuses(
     session: AsyncSession,
-    applicant_id: str,
+    aid: str,
     *,
     event_type: str,
     correlation_id: Optional[str] = None,
@@ -1256,10 +1323,6 @@ async def resync_seychelles_statuses(
     """Everything except the level move: the applicant row, any document or
     questionnaire not in FXBO yet, and the FXBO profile fields.
     """
-    aid = (applicant_id or "").strip()
-    if not aid:
-        raise AppError("Missing applicant_id.", 400, safe_to_show=True)
-
     _use_seychelles_credentials()
     app_one = await fetch_sumsub_applicant(aid)
     app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
