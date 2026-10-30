@@ -758,13 +758,15 @@ def sumsub_id_doc(item: dict, app_one: dict) -> dict:
     country = id_doc_def.get("country")
     if not doc_type:
         return {}
-    for doc in (app_one.get("info") or {}).get("idDocs") or []:
-        if doc.get("idDocType") != doc_type:
-            continue
-        if country and doc.get("country") and doc["country"] != country:
-            continue
-        return doc
-    return {}
+    same_type = [
+        doc for doc in (app_one.get("info") or {}).get("idDocs") or []
+        if doc.get("idDocType") == doc_type
+    ]
+    for doc in same_type:
+        if not country or not doc.get("country") or doc["country"] == country:
+            return doc
+    # Country spelled differently on the two sides: same type is still the document.
+    return same_type[0] if same_type else {}
 
 
 def sumsub_document_valid_until(item: dict, app_one: dict) -> Optional[date]:
@@ -836,7 +838,9 @@ def fxbo_document_data(
             iter((app_one.get("info") or {}).get("addresses") or []), {}
         )
         fields = {
-            FXBO_POA_FIELD_COUNTRY: alpha3_to_alpha2(address.get("country")),
+            FXBO_POA_FIELD_COUNTRY: alpha3_to_alpha2(
+                address.get("country") or (item.get("idDocDef") or {}).get("country")
+            ),
             FXBO_POA_FIELD_CITY: address.get("town"),
             FXBO_POA_FIELD_ADDRESS: address.get("formattedAddress") or address.get("street"),
             FXBO_POA_FIELD_POSTCODE: address.get("postCode"),
@@ -945,9 +949,13 @@ async def _upload_document_to_fxbo(
     config_id: int,
     name: str,
     data: Dict[str, Any],
-    expires_at: Optional[date] = None,
 ) -> None:
-    """Upload an approved Sumsub document to its FXBO document type."""
+    """Upload an approved Sumsub document to its FXBO document type.
+
+    The expiry date goes in the "date_of_expiry" field (its meta sets the
+    document's expiresAt): FXBO rejects a top-level "expiresAt" with "This form
+    should not contain extra fields".
+    """
     tags = " ".join(FXBO_DOC_TAG.format(resource_id=rid) for rid in resource_ids)
     body: Dict[str, Any] = {
         "user": crm_user_id,
@@ -957,9 +965,6 @@ async def _upload_document_to_fxbo(
         "isUploadedByClient": True,
         "data": data,
     }
-    if expires_at:
-        # FXBO knows when the document expires (Sumsub's validUntil).
-        body["expiresAt"] = f"{expires_at.isoformat()} 00:00:00"
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
             resp = await client.post(
@@ -976,7 +981,7 @@ async def _upload_document_to_fxbo(
         raise AppError(f"CRM document upload rejected: {resp.text}", 502, safe_to_show=True)
 
 
-async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
+async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
     """Copy every approved Sumsub document to FXBO without saving it anywhere.
 
     Only documents approved (GREEN) in Sumsub are uploaded, once each, as
@@ -992,6 +997,9 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         "status_updated": 0,
         "not_approved": 0,
         "failed": 0,
+        # Why a document did not reach FXBO (FXBO's own error), shown in the
+        # webhook response so a failure can be read without the server logs.
+        "errors": [],
     }
     aid = app_one.get("id")
     inspection_id = app_one.get("inspectionId")
@@ -1011,6 +1019,7 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
     except AppError as e:
         logger.error("Seychelles: document sync for %s could not start: %s", aid, e)
         counts["failed"] = 1
+        counts["errors"].append(str(e))
         return counts
 
     new_documents: Dict[tuple, List[dict]] = {}
@@ -1025,6 +1034,15 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
         if deactivated and not (in_fxbo and expired):
             continue
         status = FXBO_DOC_EXPIRED if expired else fxbo_document_status(item)
+        logger.info(
+            "Seychelles: %s document %s (type=%s, source=%s, sumsub=%s, in_fxbo=%s)",
+            aid,
+            resource_id,
+            (item.get("idDocDef") or {}).get("idDocType"),
+            item.get("source"),
+            status,
+            bool(in_fxbo),
+        )
         if in_fxbo:
             counts["already_in_fxbo"] += 1
             # Sumsub's decision changed: move the FXBO document to match.
@@ -1036,6 +1054,7 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
                     counts["status_updated"] += 1
                 except AppError as e:
                     counts["failed"] += 1
+                    counts["errors"].append(f"{resource_id}: {e}")
                     logger.error(
                         "Seychelles: document %s of %s status not updated: %s", resource_id, aid, e
                     )
@@ -1087,11 +1106,11 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, int]:
                 config_id,
                 name,
                 fxbo_document_data(config_id, files, first, app_one),
-                sumsub_document_valid_until(first, app_one),
             )
             counts["uploaded"] += 1
         except AppError as e:
             counts["failed"] += 1
+            counts["errors"].append(f"{name} {resource_ids} -> config {config_id}: {e}")
             logger.error("Seychelles: document %s of %s not synced: %s", resource_ids, aid, e)
 
     logger.info("Seychelles: documents for %s: %s", aid, counts)
