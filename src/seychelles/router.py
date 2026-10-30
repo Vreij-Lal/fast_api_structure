@@ -981,6 +981,37 @@ async def _upload_document_to_fxbo(
         raise AppError(f"CRM document upload rejected: {resp.text}", 502, safe_to_show=True)
 
 
+async def _fxbo_config_format(config_id: int) -> Dict[str, Any]:
+    """FXBO's field definitions for a document type, plus the data of one
+    document FXBO already accepted on it (files left out), so a rejected
+    field value can be matched to FXBO's own format. Never raises.
+    """
+    result: Dict[str, Any] = {}
+    try:
+        result["config"] = await _fxbo_get(f"/rest/documents/config/{config_id}")
+    except AppError as e:
+        result["config"] = str(e)
+    try:
+        async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+            resp = await client.post(
+                FXBO_DOCS_LIST_URL,
+                params={"version": FX_BACK_OFFICE_API_VERSION},
+                headers=_fxbo_headers(),
+                json={
+                    "configIds": [config_id],
+                    "status": FXBO_DOC_APPROVED,
+                    "orders": [{"field": "createdAt", "direction": "DESC"}],
+                    "segment": {"limit": 1, "offset": 0},
+                },
+            )
+        docs = resp.json() if resp.status_code == 200 else []
+        result["example"] = _without_file_contents((docs or [None])[0])
+    except (httpx.HTTPError, ValueError) as e:
+        result["example"] = str(e)
+    logger.error("Seychelles: FXBO format of document config %s: %s", config_id, result)
+    return result
+
+
 async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
     """Copy every approved Sumsub document to FXBO without saving it anywhere.
 
@@ -1112,6 +1143,9 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
             counts["failed"] += 1
             counts["errors"].append(f"{name} {resource_ids} -> config {config_id}: {e}")
             logger.error("Seychelles: document %s of %s not synced: %s", resource_ids, aid, e)
+            if "Validation Failed" in str(e):
+                # FXBO rejected a field value: show the format FXBO itself uses.
+                counts.setdefault("fxbo_format", {})[config_id] = await _fxbo_config_format(config_id)
 
     logger.info("Seychelles: documents for %s: %s", aid, counts)
     return counts
@@ -1451,6 +1485,56 @@ async def api_seychelles_manual_sync(data: SeychellesSync, db: AsyncSession = De
     return JSONResponse(
         status_code=200,
         content=make_response(result, 200, f"Seychelles manual sync: {result['status']}."),
+    )
+
+
+def _without_file_contents(value: Any) -> Any:
+    """FXBO document data with every base64 file replaced by its size."""
+    if isinstance(value, dict):
+        return {
+            k: (f"<file, {len(v)} base64 chars>" if k == "file" and isinstance(v, str) else _without_file_contents(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_without_file_contents(v) for v in value]
+    return value
+
+
+async def _fxbo_get(path: str) -> Any:
+    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+        try:
+            resp = await client.get(
+                f"{FX_BACK_OFFICE_REST_API_BASE_URL}{path}",
+                params={"version": FX_BACK_OFFICE_API_VERSION},
+                headers=_fxbo_headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise AppError(f"CRM transport error: {exc}", 502, safe_to_show=True)
+    if resp.status_code != 200:
+        raise AppError(f"CRM {path} returned {resp.status_code}: {resp.text}", 502, safe_to_show=True)
+    return resp.json()
+
+
+@router.get(
+    "/fxbo-document/{document_id}",
+    response_model=GenericResponse[dict],
+    dependencies=[Depends(require_superadmin)],
+)
+async def api_seychelles_fxbo_document(document_id: int):
+    """An FXBO document and its upload config, without the file contents.
+
+    Shows the exact data format FXBO stores for a document (e.g. one FXBO's
+    own Sumsub integration created), to match it in our uploads.
+    """
+    document = _without_file_contents(await _fxbo_get(f"/rest/documents/{document_id}"))
+    config = None
+    if (document or {}).get("configId"):
+        config = await _fxbo_get(f"/rest/documents/config/{document['configId']}")
+    return JSONResponse(
+        status_code=200,
+        content=make_response(
+            {"document": document, "config": config}, 200, f"FXBO document {document_id}."
+        ),
     )
 
 
