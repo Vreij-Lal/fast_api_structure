@@ -811,16 +811,19 @@ def fxbo_document_data(
         # TODO (FXBO config): make "Back Side" optional in config 30 and drop this.
         if FXBO_POI_FIELD_BACK not in data and FXBO_POI_FIELD_FRONT in data:
             data[FXBO_POI_FIELD_BACK] = data[FXBO_POI_FIELD_FRONT]
+        # Date, text, choice and country fields take the plain value, as FXBO
+        # stores them (e.g. "type": "national id"); a {"value": ...} wrapper is
+        # rejected with "This value is not valid". Only file fields are wrapped.
         valid_until = sumsub_document_valid_until(item, app_one)
         if valid_until:
-            data[FXBO_POI_FIELD_EXPIRY] = {"value": valid_until.isoformat()}
+            data[FXBO_POI_FIELD_EXPIRY] = valid_until.isoformat()
         if id_doc.get("number"):
-            data[FXBO_POI_FIELD_NUMBER] = {"value": str(id_doc["number"])}
+            data[FXBO_POI_FIELD_NUMBER] = str(id_doc["number"])
         if FXBO_POI_TYPES.get(doc_type):
-            data[FXBO_POI_FIELD_TYPE] = {"value": FXBO_POI_TYPES[doc_type]}
+            data[FXBO_POI_FIELD_TYPE] = FXBO_POI_TYPES[doc_type]
         country = alpha3_to_alpha2((item.get("idDocDef") or {}).get("country") or id_doc.get("country"))
         if country:
-            data[FXBO_POI_FIELD_COUNTRY] = {"value": country}
+            data[FXBO_POI_FIELD_COUNTRY] = country
         return data
 
     if config_id == FXBO_DOC_CONFIG_OTHER:
@@ -845,7 +848,7 @@ def fxbo_document_data(
             FXBO_POA_FIELD_ADDRESS: address.get("formattedAddress") or address.get("street"),
             FXBO_POA_FIELD_POSTCODE: address.get("postCode"),
         }
-        data.update({key: {"value": value} for key, value in fields.items() if value})
+        data.update({key: value for key, value in fields.items() if value})
     return data
 
 
