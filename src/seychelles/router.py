@@ -319,6 +319,12 @@ SUMSUB_EXPIRED_LABEL = "EXPIRATION_DATE"
 # single uvicorn process, so an in-memory lock is enough.
 _applicant_locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
+# Documents this process uploaded, by FXBO user and Sumsub resource id. A
+# backstop for FXBO's document list: a document is never uploaded twice even
+# when its SUMSUB tag cannot be read back from FXBO. Lost on restart, when the
+# tags in FXBO are what prevents duplicates.
+_uploaded_documents: Dict[int, Dict[str, dict]] = defaultdict(dict)
+
 
 def _use_seychelles_credentials() -> None:
     sumsub_token.set(settings.daman_seychelles_sumsub_app_token)
@@ -901,9 +907,14 @@ async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
                 raise AppError(f"CRM document list rejected: {resp.text}", 502, safe_to_show=True)
 
             for doc in resp.json() or []:
-                # A passport / ID document carries one tag per side.
-                for resource_id in FXBO_DOC_TAG_RE.findall(str((doc or {}).get("description") or "")):
+                doc = doc or {}
+                # The tags are in the description and the comment; a passport /
+                # ID document carries one tag per side.
+                tagged = f"{doc.get('description') or ''} {doc.get('comment') or ''} "
+                for resource_id in FXBO_DOC_TAG_RE.findall(tagged):
                     existing[resource_id] = {"id": doc.get("id"), "status": doc.get("status")}
+    for resource_id, doc in _uploaded_documents[crm_user_id].items():
+        existing.setdefault(resource_id, doc)
     return existing
 
 
@@ -955,6 +966,9 @@ async def _upload_document_to_fxbo(
 ) -> None:
     """Upload an approved Sumsub document to its FXBO document type.
 
+    The SUMSUB tags go in both the description and the comment, so the
+    document is recognised in FXBO's list whichever field FXBO keeps.
+
     The expiry date goes in the "date_of_expiry" field (its meta sets the
     document's expiresAt): FXBO rejects a top-level "expiresAt" with "This form
     should not contain extra fields".
@@ -965,6 +979,7 @@ async def _upload_document_to_fxbo(
         "config": config_id,
         "status": FXBO_DOC_APPROVED,
         "description": f"{tags} {name}",
+        "comment": f"{tags} {name}",
         "isUploadedByClient": True,
         "data": data,
     }
@@ -982,6 +997,12 @@ async def _upload_document_to_fxbo(
     if resp.status_code not in (200, 201):
         logger.error("Seychelles: FXBO document upload %s: %s", resp.status_code, resp.text)
         raise AppError(f"CRM document upload rejected: {resp.text}", 502, safe_to_show=True)
+    try:
+        fxbo_doc_id = (resp.json() or {}).get("id")
+    except ValueError:
+        fxbo_doc_id = None
+    for rid in resource_ids:
+        _uploaded_documents[crm_user_id][rid] = {"id": fxbo_doc_id, "status": FXBO_DOC_APPROVED}
 
 
 async def _fxbo_config_format(config_id: int) -> Dict[str, Any]:
