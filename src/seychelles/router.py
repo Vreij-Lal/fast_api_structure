@@ -104,6 +104,9 @@ class SeychellesChangeLevel(BaseModel):
 # keys are FXBO user fields, the rest go under "customFields".
 FXBO_NATIONALITY = "nationality"
 FXBO_COUNTRY_OF_RESIDENCE = "country"
+FXBO_CITY = "city"
+FXBO_ADDRESS = "address"
+FXBO_ZIP_CODE = "zipCode"
 # FXBO has no separate verify endpoint: a client is verified through
 # /rest/users/update. The swagger exposes both flags, so both are sent.
 FXBO_IS_VERIFIED = "isVerified"
@@ -213,7 +216,9 @@ TIER_1_MARKER = "tier 1"
 
 # Sumsub idDocTypes used as proof of identity / proof of address.
 POI_NATIONALITY_DOC_TYPES = {"PASSPORT", "ID_CARD"}
-POA_DOC_TYPES = {"UTILITY_BILL", "UTILITY_BILL2", "BANK_STATEMENT", "PROOF_OF_RESIDENCE"}
+POA_DOC_TYPES = {
+    "UTILITY_BILL", "UTILITY_BILL2", "BANK_STATEMENT", "PROOF_OF_RESIDENCE", "PROOF_OF_RESIDENCE2",
+}
 
 SOURCE_QUESTIONNAIRE = "questionnaire"
 SOURCE_POI = "poi"
@@ -467,6 +472,37 @@ def extract_poa_country(app_one: dict) -> Optional[str]:
     return None
 
 
+def _address_parts(address: dict, raw_address: Optional[str] = None) -> Dict[str, Optional[str]]:
+    """Country, city, street address and postcode from a Sumsub address."""
+    address = address or {}
+    street = " ".join(
+        str(address[k]) for k in ("buildingNumber", "street", "flatNumber") if address.get(k)
+    ) or address.get("streetEn")
+    return {
+        "country": address.get("country"),
+        "city": address.get("town") or address.get("townEn"),
+        "address": address.get("formattedAddress") or street or raw_address,
+        "postcode": address.get("postCode"),
+    }
+
+
+def poa_address_parts(app_one: dict, poa_doc: Optional[dict] = None) -> Dict[str, Optional[str]]:
+    """The proof-of-address address, field by field: from the POA document
+    (its address, else the address line Sumsub read from it), and any field it
+    lacks from the address Sumsub recognised for the applicant (e.g. Geo
+    Location POA, which has no document)."""
+    info = app_one.get("info") or {}
+    if poa_doc is None:
+        poa_doc = next(
+            (d for d in info.get("idDocs") or [] if d.get("idDocType") in POA_DOC_TYPES), {}
+        )
+    parts = _address_parts(poa_doc.get("address") or {}, poa_doc.get("rawAddress"))
+    for address in info.get("addresses") or []:
+        for key, value in _address_parts(address).items():
+            parts[key] = parts[key] or value
+    return parts
+
+
 def tier_1_result(app_one: dict) -> Optional[str]:
     """"Approved" / "Rejected" for a finished Tier 1 review, else None."""
     if not is_tier_1_level(app_one.get("levelName")):
@@ -613,6 +649,8 @@ def build_seychelles_payload(
             (poa_residence, SOURCE_POA) if poa_residence else (q_residence, SOURCE_QUESTIONNAIRE)
         )
     sources = {"nationality": nationality_source, "country": residence_source}
+    # Address from the POA (document or Geo Location POA), Tier 2 onwards only.
+    poa_address = {} if is_tier_1_level(level_name) and not verified else poa_address_parts(app_one)
 
     crm_user_int = _crm_user_id(app_one)
 
@@ -671,6 +709,13 @@ def build_seychelles_payload(
         logger.warning(
             "Seychelles sync: no country of residence for applicant %s", app_one.get("id")
         )
+    # City, address and postcode only when the POA has them, so FXBO is never blanked.
+    poa_fields = {
+        FXBO_CITY: poa_address.get("city"),
+        FXBO_ADDRESS: poa_address.get("address"),
+        FXBO_ZIP_CODE: poa_address.get("postcode"),
+    }
+    body.update({key: str(value) for key, value in poa_fields.items() if value})
 
     return {"sources": sources, "fxbo_verified": fxbo_verified, "body": body}
 
@@ -843,18 +888,19 @@ def fxbo_document_data(
     data = {FXBO_FIELD_FILE: _file_value(file_name, payload), FXBO_FIELD_UPLOAD: {"value": True}}
     if config_id == FXBO_DOC_CONFIG_POA:
         # Address read from the POA document, else the applicant's address.
-        address = sumsub_id_doc(item, app_one).get("address") or next(
-            iter((app_one.get("info") or {}).get("addresses") or []), {}
+        address = poa_address_parts(app_one, sumsub_id_doc(item, app_one))
+        data[FXBO_POA_FIELD_COUNTRY] = alpha3_to_alpha2(
+            address["country"] or (item.get("idDocDef") or {}).get("country")
         )
-        fields = {
-            FXBO_POA_FIELD_COUNTRY: alpha3_to_alpha2(
-                address.get("country") or (item.get("idDocDef") or {}).get("country")
-            ),
-            FXBO_POA_FIELD_CITY: address.get("town"),
-            FXBO_POA_FIELD_ADDRESS: address.get("formattedAddress") or address.get("street"),
-            FXBO_POA_FIELD_POSTCODE: address.get("postCode"),
-        }
-        data.update({key: value for key, value in fields.items() if value})
+        # City, address and postal code are required in config 31; when Sumsub
+        # did not read one (e.g. no postcode in the UAE), "N/A" is sent so the
+        # document still reaches FXBO.
+        # TODO (FXBO config): make City / Address / Postal Code optional in config 31.
+        data[FXBO_POA_FIELD_CITY] = address["city"] or NOT_APPLICABLE
+        data[FXBO_POA_FIELD_ADDRESS] = address["address"] or NOT_APPLICABLE
+        data[FXBO_POA_FIELD_POSTCODE] = address["postcode"] or NOT_APPLICABLE
+        if not data[FXBO_POA_FIELD_COUNTRY]:
+            del data[FXBO_POA_FIELD_COUNTRY]
     return data
 
 
