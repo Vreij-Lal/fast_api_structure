@@ -302,7 +302,15 @@ SUMSUB_DOC_NAMES = {
     "UTILITY_BILL2": "Utility Bill",
     "BANK_STATEMENT": "Bank Statement",
     "PROOF_OF_RESIDENCE": "Proof of Address",
+    "INCOME_SOURCE": "Proof of Income",
+    "FILE_ATTACHMENT": "Questionnaire Attachment",
+    "ARBITRARY_DOC": "Document",
+    "OTHER": "Other Document",
+    "DRIVERS_TRANSLATION": "Driving Licence Translation",
 }
+# Parts of Sumsub's own checks, not documents the client gave: the photo
+# Sumsub cuts out of the passport and the video of the ID capture.
+SUMSUB_NOT_A_DOCUMENT_TYPES = {"ID_DOC_PHOTO", "IDENTITY_VIDEO"}
 SUMSUB_DOC_SIDES = {"FRONT_SIDE": "Front", "BACK_SIDE": "Back"}
 MAX_DOCUMENT_BYTES = 40 * 1024 * 1024
 FXBO_DOC_TAG_RE = re.compile(r"SUMSUB:(\S+)(?= )")
@@ -912,6 +920,30 @@ def fxbo_document_data(
     return data
 
 
+def _doc_key(item: dict) -> tuple:
+    """Which document a Sumsub image is, so the same document goes to FXBO once.
+
+    Sumsub keeps several images of one document (every capture, and later
+    levels re-check it), each its own resource:
+    - passport / ID: one per document type and issuing country (front and back
+      together), however many times it was captured;
+    - selfie: one, however many liveness images;
+    - every other document: one per file (same name and size is the same file
+      seen again), so different files of one type each reach FXBO.
+    """
+    id_doc_def = item.get("idDocDef") or {}
+    doc_type = id_doc_def.get("idDocType")
+    config_id = fxbo_document_config(doc_type, item.get("source"))
+    if config_id == FXBO_DOC_CONFIG_POI:
+        return (config_id, doc_type, id_doc_def.get("country"))
+    if config_id == FXBO_DOC_CONFIG_SELFIE:
+        return (config_id, "SELFIE")
+    meta = item.get("fileMetadata") or {}
+    if meta.get("fileName") and meta.get("fileSize"):
+        return (config_id, doc_type, meta["fileName"], meta["fileSize"])
+    return (config_id, doc_type, str(item.get("id")))
+
+
 def fxbo_document_status(item: dict) -> str:
     """Sumsub document result -> FXBO document status."""
     answer = (item.get("reviewResult") or {}).get("reviewAnswer")
@@ -1131,10 +1163,23 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
         counts["errors"].append(str(e))
         return counts
 
+    # Every approved document goes to FXBO once and is never re-uploaded (see
+    # _doc_key for what counts as the same document); a new one only replaces
+    # a copy that expired or was declined (e.g. a renewed passport).
+    types_in_fxbo = {
+        _doc_key(item)
+        for item in items
+        if existing.get(str(item.get("id") or "").strip())
+        and existing[str(item.get("id")).strip()].get("status") not in (FXBO_DOC_EXPIRED, FXBO_DOC_DECLINED)
+        and not is_document_expired(item)
+    }
+
     new_documents: Dict[tuple, List[dict]] = {}
     for item in items:
         resource_id = str(item.get("id") or "").strip()
         if not resource_id:
+            continue
+        if (item.get("idDocDef") or {}).get("idDocType") in SUMSUB_NOT_A_DOCUMENT_TYPES:
             continue
         in_fxbo = existing.get(resource_id)
         expired = is_document_expired(item)
@@ -1174,14 +1219,22 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
             counts["not_approved"] += 1
             continue
 
-        # The front and back of one passport / ID become one FXBO document.
-        id_doc_def = item.get("idDocDef") or {}
-        doc_type = id_doc_def.get("idDocType")
-        if doc_type in SUMSUB_POI_DOC_TYPES:
-            key = ("poi", doc_type, id_doc_def.get("country"), item.get("attemptId"))
-        else:
-            key = ("one", resource_id)
+        key = _doc_key(item)
+        if key in types_in_fxbo:
+            counts["already_in_fxbo"] += 1
+            continue
         new_documents.setdefault(key, []).append(item)
+
+    for key, doc_items in new_documents.items():
+        # Only the latest capture: for a passport / ID its front and back,
+        # for every other document its latest copy.
+        latest = max(doc_items, key=lambda i: str(i.get("addedDate") or ""))
+        if key[0] == FXBO_DOC_CONFIG_POI:
+            new_documents[key] = [
+                i for i in doc_items if i.get("attemptId") == latest.get("attemptId")
+            ] or [latest]
+        else:
+            new_documents[key] = [latest]
 
     for doc_items in new_documents.values():
         first = doc_items[0]
