@@ -9,7 +9,8 @@ Everything for Seychelles lives on this page. On each event:
    10 seconds, then move to Tier 2. "SOW" / "Geo Location POA" never move;
 4. the profile fields are always sent to FXBO; from Tier 2 on, nationality and
    residence come from the POI / POA. The client is verified in FXBO only when
-   approved on "SOW" or "Geo Location POA", and un-verified when rejected there.
+   approved on "SOW", "Geo Location POA" or (not High Risk) "EDD POA Upload
+   Level", and un-verified when rejected on SOW / Geo Location POA.
 The Seychelles questionnaire uses a different schema from the Daman one, so it
 is never saved: it is read live from Sumsub and only its values go to FXBO.
 """
@@ -228,6 +229,7 @@ SOURCE_POA = "poa"
 # TODO (pending: Sumsub dashboard): confirm these are the exact level names.
 SUMSUB_GEO_LOCATION_POA_LEVEL = "Geo Location POA"
 SUMSUB_SOW_LEVEL = "SOW"
+SUMSUB_EDD_POA_LEVEL = "EDD POA Upload Level"
 SUMSUB_LOW_MEDIUM_RISK_TAGS = {"low risk", "medium risk"}
 # Levels where the client gets verified / rejected in FXBO.
 FXBO_VERIFY_LEVELS = {SUMSUB_GEO_LOCATION_POA_LEVEL.lower(), SUMSUB_SOW_LEVEL.lower()}
@@ -396,10 +398,16 @@ def fxbo_pep(app_one: dict) -> Optional[bool]:
 def fxbo_verification(app_one: dict) -> Optional[bool]:
     """True (verify) / False (reject) in FXBO, or None to leave it unchanged.
 
-    Only decided on "SOW" or "Geo Location POA": approved -> True,
-    rejected -> False. Every other level leaves FXBO's verification alone.
+    Decided on "SOW" or "Geo Location POA": approved -> True, rejected ->
+    False; and on "EDD POA Upload Level": approved and not High Risk -> True.
+    Every other level leaves FXBO's verification alone.
     """
-    if _level(app_one) not in FXBO_VERIFY_LEVELS:
+    level = _level(app_one)
+    # "EDD POA Upload Level": verified once approved, unless tagged High Risk
+    # (those go on to SOW); never un-verified here.
+    if level == SUMSUB_EDD_POA_LEVEL.lower():
+        return True if is_verified(app_one) and "high risk" not in _tags(app_one) else None
+    if level not in FXBO_VERIFY_LEVELS:
         return None
     if is_verified(app_one):
         return True
