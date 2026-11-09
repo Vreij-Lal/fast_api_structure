@@ -1300,7 +1300,7 @@ async def move_to_tier_2(applicant_id: str) -> None:
             resp.text,
         )
         raise AppError(f"Sumsub moveToLevel returned {resp.status_code}", 502)
-    logger.info("Seychelles: moved %s back to %s", applicant_id, SUMSUB_SEYCHELLES_TIER_2_NAME)
+    logger.info("Seychelles: moved %s from Tier 1 to %s", applicant_id, SUMSUB_SEYCHELLES_TIER_2_NAME)
 
 
 def current_level_name(app_one: dict, webhook_level_name: Optional[str] = None) -> Optional[str]:
@@ -1432,12 +1432,22 @@ async def _sync_seychelles_applicant(
     move_error: Optional[AppError] = None
     moved = False
 
-    if is_tier_1_approved(app_one):
+    # An event for a later level (Tier 2, Geo Location POA, EDD, SOW) never moves.
+    webhook_is_tier_1 = not webhook_level_name or is_tier_1_level(webhook_level_name)
+    if is_tier_1_approved(app_one) and webhook_is_tier_1:
         # Tier 1 approved: wait for Sumsub's workflow to tag the risk, re-read
         # the tags, and move Low / Medium Risk clients to Tier 2.
         # await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
         fresh = await fetch_sumsub_applicant(aid)
-        if is_low_or_medium_risk(fresh):
+        fresh = {**fresh, "levelName": current_level_name(fresh)}
+        if not is_tier_1_approved(fresh):
+            # Already moved on in Sumsub (e.g. a late or repeated Tier 1 webhook).
+            logger.info(
+                "Seychelles: %s is no longer on an approved Tier 1 (level=%s), not moved",
+                aid,
+                fresh.get("levelName"),
+            )
+        elif is_low_or_medium_risk(fresh):
             move_reason = "Tier 1 approved (Low / Medium Risk)"
         else:
             logger.info(
@@ -1682,6 +1692,20 @@ async def api_seychelles_change_level(data: SeychellesChangeLevel):
 
     #await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
     _use_seychelles_credentials()
+    # Only from Tier 1: a client on Tier 2, Geo Location POA, EDD or SOW is
+    # never sent back to Tier 2.
+    app_one = await fetch_sumsub_applicant(aid)
+    level_name = current_level_name(app_one)
+    if not is_tier_1_level(level_name):
+        logger.info("Seychelles: change-lvl for %s on %s, not moved", aid, level_name)
+        return JSONResponse(
+            status_code=200,
+            content=make_response(
+                {"applicantId": aid, "levelName": level_name, "moved": False},
+                200,
+                f"Applicant is on {level_name}, not moved to {SUMSUB_SEYCHELLES_TIER_2_NAME}.",
+            ),
+        )
     await move_to_tier_2(aid)
     return JSONResponse(
         status_code=200,
