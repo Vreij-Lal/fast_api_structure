@@ -11,17 +11,24 @@ Everything for Seychelles lives on this page. On each event:
    residence come from the POI / POA. The client is verified in FXBO only when
    approved on "SOW", "Geo Location POA" or (not High Risk) "EDD POA Upload
    Level", and un-verified when rejected on SOW / Geo Location POA.
+5. FXBO first: the risk level (Sumsub risk tag) and risk score are sent to
+   FXBO before the documents, questionnaire and the rest of the profile.
+Every request from Sumsub is written to sumsub_seychelles_sumsub_request_log,
+and every request to FXBO to sumsub_seychelles_request_log (with what it was
+for, e.g. "sync questionnaire", "upload document: Passport").
 The Seychelles questionnaire uses a different schema from the Daman one, so it
 is never saved: it is read live from Sumsub and only its values go to FXBO.
 """
 import asyncio
 import base64
 from collections import defaultdict
+from contextvars import ContextVar
 import hashlib
 import hmac
+import json
 import re
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -29,7 +36,7 @@ import httpx
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,7 +69,7 @@ from src.crm.service import (
     post_to_crm_questionnaire,
     post_to_crm_update_user,
 )
-from src.database.core import load_sql
+from src.database.core import SessionLocal, load_sql
 from src.decorators.sumsub_decorator import require_sumsub
 from src.decorators.superadmin_decorator import require_superadmin
 from src.logger import logger
@@ -84,7 +91,10 @@ SEYCHELLES_CLIENT_ID = "damanmarkets_seychelles"
 
 
 class SeychellesWebhook(BaseModel):
-    """Sumsub webhook payload; only the fields this flow needs."""
+    """Sumsub webhook payload; the fields this flow reads. Every other field is
+    kept, so the whole request goes to the audit log."""
+
+    model_config = ConfigDict(extra="allow")
 
     applicantId: str
     levelName: Optional[str] = None
@@ -98,6 +108,8 @@ class SeychellesSync(BaseModel):
 
 
 class SeychellesChangeLevel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     applicantId: str
 
 
@@ -242,6 +254,8 @@ TIER_1_TO_TIER_2_DELAY_SECONDS = 10
 # though nothing is stored on our side.
 FXBO_DOCS_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}{FX_BACK_OFFICE_SUBMIT_DOCUMENT_ENDPOINT}"
 FXBO_DOCS_LIST_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/documents"
+FXBO_USERS_UPDATE_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/users/update"
+FXBO_APPLICATIONS_NEW_URL = f"{FX_BACK_OFFICE_REST_API_BASE_URL}/rest/applications/new"
 FXBO_HTTP_TIMEOUT = 30.0
 FXBO_DOC_TAG = "SUMSUB:{resource_id}"
 # FXBO document types (configs). Passport / ID, selfie and POA each go to
@@ -339,6 +353,123 @@ _applicant_locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 # when its SUMSUB tag cannot be read back from FXBO. Lost on restart, when the
 # tags in FXBO are what prevents duplicates.
 _uploaded_documents: Dict[int, Dict[str, dict]] = defaultdict(dict)
+
+
+# --- Audit logs ------------------------------------------------------------------
+# Every request Sumsub sends to these endpoints goes to
+# sumsub_seychelles_sumsub_request_log, and every request this flow sends out
+# goes to sumsub_seychelles_request_log with where it went (FXBO), what it was
+# for (e.g. "sync Seychelles Tier 1 ...", "upload document: Passport") and the
+# JSON: one row each time, with the time (UTC). Written in their own DB
+# session, so a log row is kept whatever happens to the sync; a failed log
+# write never stops the sync.
+SQL_LOG_SUMSUB_REQUEST = load_sql("seychelles/insert_sumsub_request_log.sql")
+SQL_INSERT_REQUEST = load_sql("seychelles/insert_request_log.sql")
+REQUEST_DESTINATION_FXBO = "FXBO"
+# The applicant (and its Sumsub level) the current sync is for, so request log
+# rows carry them.
+_log_applicant_id: ContextVar[Optional[str]] = ContextVar("seychelles_log_applicant_id", default=None)
+_log_level_name: ContextVar[Optional[str]] = ContextVar("seychelles_log_level_name", default=None)
+
+# What each FXBO request is for, when the call does not say it itself.
+FXBO_REQUEST_PURPOSES = {
+    "update_user": "sync {level}",
+    "update_user_risk": "sync risk tag and score ({level})",
+    "sync_questionnaire": "sync questionnaire",
+    "list_questionnaires": "check questionnaire in FXBO",
+    "document_approved": "approve document",
+    "document_declined": "decline document",
+    "document_expired": "expire document",
+    "document_format_example": "read FXBO document format",
+    "get": "read from FXBO",
+}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _json_or_none(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return json.dumps(_without_file_contents(value), default=str, ensure_ascii=False)
+
+
+async def _write_log(sql: str, params: Dict[str, Any]) -> None:
+    try:
+        async with SessionLocal() as log_session:
+            await log_session.execute(text(sql), params)
+            await log_session.commit()
+    except SQLAlchemyError:
+        logger.exception("Seychelles: audit log not written")
+
+
+async def log_sumsub_request(payload: Dict[str, Any]) -> None:
+    """A request from Sumsub, exactly as received."""
+    await _write_log(SQL_LOG_SUMSUB_REQUEST, {
+        "applicant_id": payload.get("applicantId"),
+        "payload": json.dumps(payload, default=str, ensure_ascii=False),
+        "created_at": _utc_now(),
+    })
+
+
+def _request_purpose(action: str, purpose: Optional[str]) -> str:
+    if purpose:
+        return purpose
+    if action.startswith("list_documents_"):
+        return "check documents in FXBO"
+    template = FXBO_REQUEST_PURPOSES.get(action, action)
+    return template.format(level=_log_level_name.get() or "applicant")
+
+
+async def log_fxbo_request(
+    action: str,
+    method: str,
+    url: str,
+    body: Any,
+    status: Optional[int],
+    response_text: Optional[str],
+    purpose: Optional[str] = None,
+) -> None:
+    """A request to FXBO; file contents are replaced by their size."""
+    await _write_log(SQL_INSERT_REQUEST, {
+        "applicant_id": _log_applicant_id.get(),
+        "destination": REQUEST_DESTINATION_FXBO,
+        "purpose": _request_purpose(action, purpose),
+        "action": action,
+        "method": method.upper(),
+        "url": url,
+        "request_body": _json_or_none(body),
+        "response_status": status,
+        "response_body": response_text,
+        "created_at": _utc_now(),
+    })
+
+
+async def _fxbo_http(
+    client: Any, action: str, method: str, url: str, purpose: Optional[str] = None, **kwargs: Any
+) -> httpx.Response:
+    """Send one FXBO request with the given httpx client and log it."""
+    body = kwargs.get("json")
+    try:
+        resp = await getattr(client, method)(url, **kwargs)
+    except httpx.HTTPError as exc:
+        await log_fxbo_request(action, method, url, body, None, f"transport error: {exc}", purpose)
+        raise
+    await log_fxbo_request(action, method, url, body, resp.status_code, resp.text, purpose)
+    return resp
+
+
+async def _fxbo_shared_call(
+    action: str, url: str, body: Dict[str, Any], send: Any, purpose: Optional[str] = None
+) -> None:
+    """Call one of the shared CRM helpers (they raise on failure) and log it."""
+    try:
+        await send(body)
+    except AppError as exc:
+        await log_fxbo_request(action, "post", url, body, getattr(exc, "status_code", None), str(exc), purpose)
+        raise
+    await log_fxbo_request(action, "post", url, body, 200, None, purpose)
 
 
 def _use_seychelles_credentials() -> None:
@@ -589,7 +720,8 @@ async def _fxbo_has_seychelles_questionnaire(crm_user_id: int) -> bool:
     """Whether FXBO already has this client's questionnaire 63."""
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
-            resp = await client.post(
+            resp = await _fxbo_http(
+                client, "list_questionnaires", "post",
                 FXBO_APPLICATIONS_LIST_URL,
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
@@ -626,7 +758,7 @@ async def sync_seychelles_questionnaire(app_one: dict) -> bool:
     try:
         if await _fxbo_has_seychelles_questionnaire(body["user"]):
             return False
-        await post_to_crm_questionnaire(body)
+        await _fxbo_shared_call("sync_questionnaire", FXBO_APPLICATIONS_NEW_URL, body, post_to_crm_questionnaire)
         logger.info("Seychelles: questionnaire of %s sent to FXBO", aid)
         return True
     except (AppError, httpx.HTTPError) as e:
@@ -734,6 +866,32 @@ def build_seychelles_payload(
     body.update({key: str(value) for key, value in poa_fields.items() if value})
 
     return {"sources": sources, "fxbo_verified": fxbo_verified, "body": body}
+
+
+def build_seychelles_risk_payload(app_one: dict) -> Optional[Dict[str, Any]]:
+    """The risk level (Sumsub risk tag) and risk score, alone, so FXBO has them
+    before anything else of the sync; None when Sumsub has neither yet."""
+    body: Dict[str, Any] = {"user": _crm_user_id(app_one)}
+    risk_level = fxbo_risk_level(app_one)
+    if risk_level:
+        body[FXBO_RISK_LEVEL] = risk_level
+    risk_score = extract_risk_score(app_one)
+    if risk_score is not None:
+        body["customFields"] = {FXBO_CF_RISK_SCORE: str(risk_score)}
+    return body if len(body) > 1 else None
+
+
+async def sync_seychelles_risk_first(app_one: dict) -> Optional[Dict[str, Any]]:
+    """Send the risk tag and score to FXBO first. A failure is logged and the
+    sync goes on (the full profile update at the end sends them again)."""
+    body = build_seychelles_risk_payload(app_one)
+    if not body:
+        return None
+    try:
+        await _fxbo_shared_call("update_user_risk", FXBO_USERS_UPDATE_URL, body, post_to_crm_update_user)
+    except AppError as e:
+        logger.error("Seychelles: risk of %s not sent to FXBO first: %s", app_one.get("id"), e)
+    return body
 
 
 def _crm_user_id(app_one: dict) -> int:
@@ -972,7 +1130,8 @@ async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         for status in FXBO_DOC_LIST_STATUSES:
             try:
-                resp = await client.post(
+                resp = await _fxbo_http(
+                    client, f"list_documents_{status}", "post",
                     FXBO_DOCS_LIST_URL,
                     params={"version": FX_BACK_OFFICE_API_VERSION},
                     headers=_fxbo_headers(),
@@ -1029,7 +1188,8 @@ async def _set_fxbo_document_status(
         return
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
-            resp = await getattr(client, method)(
+            resp = await _fxbo_http(
+                client, f"document_{status}", method,
                 url,
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
@@ -1071,8 +1231,10 @@ async def _upload_document_to_fxbo(
     }
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
-            resp = await client.post(
+            resp = await _fxbo_http(
+                client, "upload_document", "post",
                 FXBO_DOCS_URL,
+                purpose=f"upload document: {name}",
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
                 json=body,
@@ -1103,7 +1265,8 @@ async def _fxbo_config_format(config_id: int) -> Dict[str, Any]:
         result["config"] = str(e)
     try:
         async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
-            resp = await client.post(
+            resp = await _fxbo_http(
+                client, "document_format_example", "post",
                 FXBO_DOCS_LIST_URL,
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
@@ -1377,6 +1540,7 @@ async def sync_seychelles_applicant(
     aid = (applicant_id or "").strip()
     if not aid:
         raise AppError("Missing applicant_id.", 400, safe_to_show=True)
+    _log_applicant_id.set(aid)
     async with _applicant_locks[aid]:
         return await _sync_seychelles_applicant(session, aid, **kwargs)
 
@@ -1397,6 +1561,7 @@ async def _sync_seychelles_applicant(
     app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
+    _log_level_name.set(level_name)
     if not is_seychelles_applicant(app_one):
         logger.info(
             "Seychelles: skipping %s (clientId=%s, level=%s), not a Seychelles applicant",
@@ -1414,6 +1579,9 @@ async def _sync_seychelles_applicant(
         correlation_id=correlation_id,
         sandbox_mode=sandbox_mode,
     )
+
+    # 1b) FXBO first: the risk tag and risk score, before documents and the rest.
+    await sync_seychelles_risk_first(app_one)
 
     # 2) Documents (POI, POA, questionnaire files, ...): Sumsub -> FXBO in
     #    memory. Nothing is written to disk or to our DB.
@@ -1470,7 +1638,7 @@ async def _sync_seychelles_applicant(
     )
 
     logger.debug("CRM /rest/users/update BODY (Seychelles) = %s", result["body"])
-    await post_to_crm_update_user(result["body"])
+    await _fxbo_shared_call("update_user", FXBO_USERS_UPDATE_URL, result["body"], post_to_crm_update_user)
 
     logger.info(
         "Seychelles applicant %s synced (event=%s, sources=%s, fxbo_verified=%s, moved=%s)",
@@ -1501,6 +1669,7 @@ async def resync_seychelles_statuses(
     aid = (applicant_id or "").strip()
     if not aid:
         raise AppError("Missing applicant_id.", 400, safe_to_show=True)
+    _log_applicant_id.set(aid)
     async with _applicant_locks[aid]:
         return await _resync_seychelles_statuses(session, aid, **kwargs)
 
@@ -1522,6 +1691,7 @@ async def _resync_seychelles_statuses(
     app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
+    _log_level_name.set(level_name)
     if not is_seychelles_applicant(app_one):
         return {"status": "skipped", "reason": f"Not a Seychelles applicant ({level_name})."}
 
@@ -1532,10 +1702,11 @@ async def _resync_seychelles_statuses(
         correlation_id=correlation_id,
         sandbox_mode=sandbox_mode,
     )
+    await sync_seychelles_risk_first(app_one)
     documents = await sync_seychelles_documents(app_one)
     questionnaire_sent = await sync_seychelles_questionnaire(app_one)
     result = build_seychelles_payload(app_one)
-    await post_to_crm_update_user(result["body"])
+    await _fxbo_shared_call("update_user", FXBO_USERS_UPDATE_URL, result["body"], post_to_crm_update_user)
 
     logger.info("Seychelles applicant %s resynced (event=%s)", aid, event_type)
     return {
@@ -1550,6 +1721,7 @@ async def _resync_seychelles_statuses(
 async def _sync_from_webhook(
     data: SeychellesWebhook, db: AsyncSession, event: str
 ) -> JSONResponse:
+    await log_sumsub_request(data.model_dump(exclude_unset=True))
     result = await sync_seychelles_applicant(
         db,
         data.applicantId,
@@ -1602,6 +1774,7 @@ async def api_seychelles_tag_changed(
     data: SeychellesWebhook, db: AsyncSession = Depends(get_db)
 ):
     """applicantTagsChanged: resync everything except the level move."""
+    await log_sumsub_request(data.model_dump(exclude_unset=True))
     result = await resync_seychelles_statuses(
         db,
         data.applicantId,
@@ -1644,7 +1817,8 @@ def _without_file_contents(value: Any) -> Any:
 async def _fxbo_get(path: str) -> Any:
     async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
         try:
-            resp = await client.get(
+            resp = await _fxbo_http(
+                client, "get", "get",
                 f"{FX_BACK_OFFICE_REST_API_BASE_URL}{path}",
                 params={"version": FX_BACK_OFFICE_API_VERSION},
                 headers=_fxbo_headers(),
@@ -1686,9 +1860,11 @@ async def api_seychelles_fxbo_document(document_id: int):
 )
 async def api_seychelles_change_level(data: SeychellesChangeLevel):
     """Wait 10 seconds, then move the client to Seychelles Tier 2 in Sumsub."""
+    await log_sumsub_request(data.model_dump(exclude_unset=True))
     aid = data.applicantId.strip()
     if not aid:
         raise AppError("Missing applicantId.", 400, safe_to_show=True)
+    _log_applicant_id.set(aid)
 
     #await asyncio.sleep(TIER_1_TO_TIER_2_DELAY_SECONDS)
     _use_seychelles_credentials()

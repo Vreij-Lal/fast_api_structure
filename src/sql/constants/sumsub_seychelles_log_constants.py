@@ -1,0 +1,19 @@
+# Audit logs of the Seychelles flow: every request Sumsub sends us, and every
+# request we send FXBO. One row per request, as many as arrive.
+TABLE_SEYCHELLES_SUMSUB_REQUEST_LOG = "sumsub_seychelles_sumsub_request_log"
+TABLE_SEYCHELLES_FXBO_REQUEST_LOG = "sumsub_seychelles_fxbo_request_log"
+
+COL_ID = "id"
+COL_APPLICANT_ID = "applicant_id"
+COL_CREATED_AT = "created_at"  # UTC
+
+# Sumsub -> us: the request body as received (its "type" says what it is).
+COL_PAYLOAD = "payload"
+
+# Us -> FXBO.
+COL_ACTION = "action"
+COL_METHOD = "method"
+COL_URL = "url"
+COL_REQUEST_BODY = "request_body"
+COL_RESPONSE_STATUS = "response_status"
+COL_RESPONSE_BODY = "response_body"
