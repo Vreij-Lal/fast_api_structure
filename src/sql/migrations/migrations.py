@@ -337,3 +337,37 @@ CREATE TABLE IF NOT EXISTS `{sumsub_applicants_tax_statement_document.TABLE_SUMS
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
+
+
+import src.sql.constants.sumsub_seychelles_log_constants as sey_log
+
+sumsub_seychelles_sumsub_request_log_table = f"""
+CREATE TABLE IF NOT EXISTS `{sey_log.TABLE_SEYCHELLES_SUMSUB_REQUEST_LOG}` (
+  `{sey_log.COL_ID}` BIGINT NOT NULL AUTO_INCREMENT,
+  `{sey_log.COL_APPLICANT_ID}` VARCHAR(64) NULL,
+  `{sey_log.COL_PAYLOAD}` JSON NOT NULL,
+  `{sey_log.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`{sey_log.COL_ID}`),
+  KEY `idx_sey_sumsub_log_applicant` (`{sey_log.COL_APPLICANT_ID}`),
+  KEY `idx_sey_sumsub_log_created_at` (`{sey_log.COL_CREATED_AT}`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
+
+sumsub_seychelles_request_log_table = f"""
+CREATE TABLE IF NOT EXISTS `{sey_log.TABLE_SEYCHELLES_REQUEST_LOG}` (
+  `{sey_log.COL_ID}` BIGINT NOT NULL AUTO_INCREMENT,
+  `{sey_log.COL_APPLICANT_ID}` VARCHAR(64) NULL,
+  `{sey_log.COL_DESTINATION}` VARCHAR(32) NOT NULL,
+  `{sey_log.COL_PURPOSE}` VARCHAR(255) NOT NULL,
+  `{sey_log.COL_ACTION}` VARCHAR(64) NOT NULL,
+  `{sey_log.COL_METHOD}` VARCHAR(8) NOT NULL,
+  `{sey_log.COL_URL}` TEXT NOT NULL,
+  `{sey_log.COL_REQUEST_BODY}` JSON NULL,
+  `{sey_log.COL_RESPONSE_STATUS}` INT NULL,
+  `{sey_log.COL_RESPONSE_BODY}` MEDIUMTEXT NULL,
+  `{sey_log.COL_CREATED_AT}` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`{sey_log.COL_ID}`),
+  KEY `idx_sey_request_log_applicant` (`{sey_log.COL_APPLICANT_ID}`),
+  KEY `idx_sey_request_log_created_at` (`{sey_log.COL_CREATED_AT}`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
