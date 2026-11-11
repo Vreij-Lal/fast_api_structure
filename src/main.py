@@ -52,6 +52,8 @@ from src.sql.migrations.migrations import (
     alter_questionnaire_add_fatca_fields,
     alter_questionnaire_add_tax_statement_field,
     sumsub_applicants_tax_statement_document_table,
+    sumsub_seychelles_sumsub_request_log_table,
+    sumsub_seychelles_request_log_table,
 )
 from src.database.core import async_engine, SessionLocal
 from src.users.service import create_superadmin, create_sumsub_user
@@ -145,6 +147,8 @@ async def initialize_database():
                 await conn.execute(text(sumsub_sow_level_questionnaire_table))
                 await conn.execute(text(sumsub_applicants_document_table))
                 await conn.execute(text(sumsub_applicants_tax_statement_document_table))
+                await conn.execute(text(sumsub_seychelles_sumsub_request_log_table))
+                await conn.execute(text(sumsub_seychelles_request_log_table))
 
             try:
                 async with async_engine.begin() as conn:
