@@ -385,6 +385,45 @@ FXBO_REQUEST_PURPOSES = {
 }
 
 
+# Log rows are written in the background, so the sync never waits for them.
+# The task set keeps a reference to each until it finishes.
+_log_tasks: set = set()
+
+# One HTTP client (connection pool) per service for the whole app, so FXBO and
+# Sumsub connections and their TLS handshakes are reused across requests.
+_http_clients: Dict[str, Any] = {}
+
+
+def _shared_http_client(name: str, timeout: float) -> Any:
+    client = _http_clients.get(name)
+    if client is None or getattr(client, "is_closed", False):
+        client = httpx.AsyncClient(timeout=timeout)
+        _http_clients[name] = client
+    return client
+
+
+class _SharedClient:
+    """`async with _fxbo_client() as client:` hands out the shared client and
+    leaves it open for the next request."""
+
+    def __init__(self, name: str, timeout: float):
+        self._name, self._timeout = name, timeout
+
+    async def __aenter__(self) -> Any:
+        return _shared_http_client(self._name, self._timeout)
+
+    async def __aexit__(self, *exc: Any) -> bool:
+        return False
+
+
+def _fxbo_client() -> _SharedClient:
+    return _SharedClient("fxbo", FXBO_HTTP_TIMEOUT)
+
+
+def _sumsub_client() -> _SharedClient:
+    return _SharedClient("sumsub", SUMSUB_TIMEOUT)
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -395,13 +434,20 @@ def _json_or_none(value: Any) -> Optional[str]:
     return json.dumps(_without_file_contents(value), default=str, ensure_ascii=False)
 
 
-async def _write_log(sql: str, params: Dict[str, Any]) -> None:
+async def _insert_log(sql: str, params: Dict[str, Any]) -> None:
     try:
         async with SessionLocal() as log_session:
             await log_session.execute(text(sql), params)
             await log_session.commit()
     except SQLAlchemyError:
         logger.exception("Seychelles: audit log not written")
+
+
+async def _write_log(sql: str, params: Dict[str, Any]) -> None:
+    """Write one log row in the background; returns at once."""
+    task = asyncio.get_running_loop().create_task(_insert_log(sql, params))
+    _log_tasks.add(task)
+    task.add_done_callback(_log_tasks.discard)
 
 
 async def log_sumsub_request(payload: Dict[str, Any]) -> None:
@@ -718,7 +764,7 @@ def should_send_questionnaire(app_one: dict) -> bool:
 
 async def _fxbo_has_seychelles_questionnaire(crm_user_id: int) -> bool:
     """Whether FXBO already has this client's questionnaire 63."""
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+    async with _fxbo_client() as client:
         try:
             resp = await _fxbo_http(
                 client, "list_questionnaires", "post",
@@ -925,7 +971,7 @@ async def _sumsub_request(method: str, request_target: str) -> httpx.Response:
     }
     url = f"{sumsub_base_url.get()}{request_target}"
     try:
-        async with httpx.AsyncClient(timeout=SUMSUB_TIMEOUT) as client:
+        async with _sumsub_client() as client:
             return await client.request(method, url, headers=headers)
     except httpx.RequestError:
         logger.exception("Seychelles: Sumsub %s %s failed", method, request_target)
@@ -1083,8 +1129,8 @@ def _doc_key(item: dict) -> tuple:
 
     Sumsub keeps several images of one document (every capture, and later
     levels re-check it), each its own resource:
-    - passport / ID: one per document type and issuing country (front and back
-      together), however many times it was captured;
+    - passport / ID: one per document type, its front and back together in
+      that one FXBO document, however many times it was captured;
     - selfie: one, however many liveness images;
     - every other document: one per file (same name and size is the same file
       seen again), so different files of one type each reach FXBO.
@@ -1093,7 +1139,10 @@ def _doc_key(item: dict) -> tuple:
     doc_type = id_doc_def.get("idDocType")
     config_id = fxbo_document_config(doc_type, item.get("source"))
     if config_id == FXBO_DOC_CONFIG_POI:
-        return (config_id, doc_type, id_doc_def.get("country"))
+        # Not the country: Sumsub's later re-check images of the same ID can
+        # carry the issuing country differently from the first capture, which
+        # made one ID card reach FXBO twice.
+        return (config_id, doc_type)
     if config_id == FXBO_DOC_CONFIG_SELFIE:
         return (config_id, "SELFIE")
     meta = item.get("fileMetadata") or {}
@@ -1125,10 +1174,13 @@ FXBO_DOC_LIST_STATUSES = ("approved", "pending", "declined", "rejected", "expire
 
 
 async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
-    """The client's FXBO documents uploaded by this sync, by Sumsub resource id."""
+    """The client's FXBO documents uploaded by this sync, by Sumsub resource id.
+
+    The lists for every status are asked for at the same time.
+    """
     existing: Dict[str, dict] = {}
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
-        for status in FXBO_DOC_LIST_STATUSES:
+    async with _fxbo_client() as client:
+        async def list_status(status: str) -> List[dict]:
             try:
                 resp = await _fxbo_http(
                     client, f"list_documents_{status}", "post",
@@ -1150,8 +1202,11 @@ async def _fxbo_existing_documents(crm_user_id: int) -> Dict[str, dict]:
                     "Seychelles: FXBO document list (%s) %s: %s", status, resp.status_code, resp.text
                 )
                 raise AppError(f"CRM document list rejected: {resp.text}", 502, safe_to_show=True)
+            return resp.json() or []
 
-            for doc in resp.json() or []:
+        lists = await asyncio.gather(*(list_status(status) for status in FXBO_DOC_LIST_STATUSES))
+        for docs in lists:
+            for doc in docs:
                 doc = doc or {}
                 # The tags are in the description and the comment; a passport /
                 # ID document carries one tag per side.
@@ -1186,7 +1241,7 @@ async def _set_fxbo_document_status(
         }
     else:
         return
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+    async with _fxbo_client() as client:
         try:
             resp = await _fxbo_http(
                 client, f"document_{status}", method,
@@ -1229,7 +1284,7 @@ async def _upload_document_to_fxbo(
         "isUploadedByClient": True,
         "data": data,
     }
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+    async with _fxbo_client() as client:
         try:
             resp = await _fxbo_http(
                 client, "upload_document", "post",
@@ -1264,7 +1319,7 @@ async def _fxbo_config_format(config_id: int) -> Dict[str, Any]:
     except AppError as e:
         result["config"] = str(e)
     try:
-        async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+        async with _fxbo_client() as client:
             resp = await _fxbo_http(
                 client, "document_format_example", "post",
                 FXBO_DOCS_LIST_URL,
@@ -1388,16 +1443,20 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
             continue
         new_documents.setdefault(key, []).append(item)
 
+    def _added(i: dict) -> str:
+        return str(i.get("addedDate") or "")
+
     for key, doc_items in new_documents.items():
-        # Only the latest capture: for a passport / ID its front and back,
-        # for every other document its latest copy.
-        latest = max(doc_items, key=lambda i: str(i.get("addedDate") or ""))
         if key[0] == FXBO_DOC_CONFIG_POI:
-            new_documents[key] = [
-                i for i in doc_items if i.get("attemptId") == latest.get("attemptId")
-            ] or [latest]
+            # One FXBO document for the ID: its latest front and its latest
+            # back (a passport has only a front), even when Sumsub took the
+            # two sides in different attempts.
+            backs = [i for i in doc_items if (i.get("idDocDef") or {}).get("idDocSubType") == "BACK_SIDE"]
+            fronts = [i for i in doc_items if i not in backs]
+            new_documents[key] = [max(side, key=_added) for side in (fronts, backs) if side]
         else:
-            new_documents[key] = [latest]
+            # Every other document: its latest copy.
+            new_documents[key] = [max(doc_items, key=_added)]
 
     for doc_items in new_documents.values():
         first = doc_items[0]
@@ -1408,23 +1467,26 @@ async def sync_seychelles_documents(app_one: dict) -> Dict[str, Any]:
         # A passport / ID is named after the document, not one of its sides.
         name = SUMSUB_DOC_NAMES.get(doc_type, "") if config_id == FXBO_DOC_CONFIG_POI else ""
         name = name or sumsub_document_name(first)
+        async def download(i: dict, max_bytes: int = max_bytes) -> tuple:
+            doc_resp = await _sumsub_request(
+                "GET",
+                SUMSUB_IMAGE_DOCUMENT_PATH.format(inspectionId=inspection_id, imageId=i.get("id")),
+            )
+            if doc_resp.status_code != 200:
+                raise AppError(f"Sumsub returned {doc_resp.status_code}", 502)
+            payload = doc_resp.content or b""
+            if len(payload) > max_bytes:
+                raise AppError(f"Document exceeds {max_bytes // (1024 * 1024)}MB limit.", 400)
+            file_name = sumsub_document_name(i) + _document_extension(
+                doc_resp.headers.get("Content-Type", ""),
+                (i.get("fileMetadata") or {}).get("fileName"),
+            )
+            return ((i.get("idDocDef") or {}).get("idDocSubType"), file_name, payload)
+
         try:
-            files = []
-            for i in doc_items:
-                doc_resp = await _sumsub_request(
-                    "GET",
-                    SUMSUB_IMAGE_DOCUMENT_PATH.format(inspectionId=inspection_id, imageId=i.get("id")),
-                )
-                if doc_resp.status_code != 200:
-                    raise AppError(f"Sumsub returned {doc_resp.status_code}", 502)
-                payload = doc_resp.content or b""
-                if len(payload) > max_bytes:
-                    raise AppError(f"Document exceeds {max_bytes // (1024 * 1024)}MB limit.", 400)
-                file_name = sumsub_document_name(i) + _document_extension(
-                    doc_resp.headers.get("Content-Type", ""),
-                    (i.get("fileMetadata") or {}).get("fileName"),
-                )
-                files.append(((i.get("idDocDef") or {}).get("idDocSubType"), file_name, payload))
+            # The images of one document (e.g. the front and back of an ID)
+            # are downloaded at the same time.
+            files = list(await asyncio.gather(*(download(i) for i in doc_items)))
             await _upload_document_to_fxbo(
                 crm_user_id,
                 resource_ids,
@@ -1533,16 +1595,40 @@ async def save_seychelles_applicant(
         raise
 
 
+async def _read_applicant_and_send_risk(aid: str, webhook_level_name: Optional[str]) -> dict:
+    """Read the applicant from Sumsub and send its risk tag and score to FXBO
+    straight away, before waiting for any other sync of the same applicant."""
+    _use_seychelles_credentials()
+    app_one = await fetch_sumsub_applicant(aid)
+    # Sumsub's applicant data has no top-level "levelName": the current level is
+    # in review.levelName. Normalise it so every step can read it.
+    app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
+    _log_level_name.set(app_one.get("levelName"))
+    if is_seychelles_applicant(app_one):
+        await sync_seychelles_risk_first(app_one)
+    return app_one
+
+
+async def _run_after_risk(sync: Any, session: AsyncSession, aid: str, **kwargs: Any) -> Dict[str, Any]:
+    """FXBO first: the risk tag and score go out at once. The rest runs one
+    sync at a time per applicant; it reuses the applicant data just read
+    unless it had to wait for another sync, then it reads Sumsub again."""
+    _log_applicant_id.set(aid)
+    app_one = await _read_applicant_and_send_risk(aid, kwargs.get("webhook_level_name"))
+    lock = _applicant_locks[aid]
+    waited = lock.locked()
+    async with lock:
+        return await sync(session, aid, prefetched=None if waited else app_one, **kwargs)
+
+
 async def sync_seychelles_applicant(
     session: AsyncSession, applicant_id: str, **kwargs: Any
 ) -> Dict[str, Any]:
-    """Full sync, one at a time per applicant."""
+    """Full sync, one at a time per applicant (the risk tag and score first)."""
     aid = (applicant_id or "").strip()
     if not aid:
         raise AppError("Missing applicant_id.", 400, safe_to_show=True)
-    _log_applicant_id.set(aid)
-    async with _applicant_locks[aid]:
-        return await _sync_seychelles_applicant(session, aid, **kwargs)
+    return await _run_after_risk(_sync_seychelles_applicant, session, aid, **kwargs)
 
 
 async def _sync_seychelles_applicant(
@@ -1553,12 +1639,15 @@ async def _sync_seychelles_applicant(
     correlation_id: Optional[str] = None,
     sandbox_mode: bool = False,
     webhook_level_name: Optional[str] = None,
+    prefetched: Optional[dict] = None,
 ) -> Dict[str, Any]:
     _use_seychelles_credentials()
-    app_one = await fetch_sumsub_applicant(aid)
-    # Sumsub's applicant data has no top-level "levelName": the current level is
-    # in review.levelName. Normalise it so every step below can read it.
-    app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
+    app_one = prefetched
+    if app_one is None:
+        app_one = await fetch_sumsub_applicant(aid)
+        # Sumsub's applicant data has no top-level "levelName": the current level
+        # is in review.levelName. Normalise it so every step below can read it.
+        app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
     _log_level_name.set(level_name)
@@ -1580,8 +1669,8 @@ async def _sync_seychelles_applicant(
         sandbox_mode=sandbox_mode,
     )
 
-    # 1b) FXBO first: the risk tag and risk score, before documents and the rest.
-    await sync_seychelles_risk_first(app_one)
+    # 1b) FXBO first: the risk tag and risk score were already sent, before this
+    #     sync took its turn (see _run_after_risk).
 
     # 2) Documents (POI, POA, questionnaire files, ...): Sumsub -> FXBO in
     #    memory. Nothing is written to disk or to our DB.
@@ -1669,9 +1758,7 @@ async def resync_seychelles_statuses(
     aid = (applicant_id or "").strip()
     if not aid:
         raise AppError("Missing applicant_id.", 400, safe_to_show=True)
-    _log_applicant_id.set(aid)
-    async with _applicant_locks[aid]:
-        return await _resync_seychelles_statuses(session, aid, **kwargs)
+    return await _run_after_risk(_resync_seychelles_statuses, session, aid, **kwargs)
 
 
 async def _resync_seychelles_statuses(
@@ -1682,13 +1769,16 @@ async def _resync_seychelles_statuses(
     correlation_id: Optional[str] = None,
     sandbox_mode: bool = False,
     webhook_level_name: Optional[str] = None,
+    prefetched: Optional[dict] = None,
 ) -> Dict[str, Any]:
     """Everything except the level move: the applicant row, any document or
     questionnaire not in FXBO yet, and the FXBO profile fields.
     """
     _use_seychelles_credentials()
-    app_one = await fetch_sumsub_applicant(aid)
-    app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
+    app_one = prefetched
+    if app_one is None:
+        app_one = await fetch_sumsub_applicant(aid)
+        app_one = {**app_one, "levelName": current_level_name(app_one, webhook_level_name)}
 
     level_name = app_one.get("levelName")
     _log_level_name.set(level_name)
@@ -1702,7 +1792,6 @@ async def _resync_seychelles_statuses(
         correlation_id=correlation_id,
         sandbox_mode=sandbox_mode,
     )
-    await sync_seychelles_risk_first(app_one)
     documents = await sync_seychelles_documents(app_one)
     questionnaire_sent = await sync_seychelles_questionnaire(app_one)
     result = build_seychelles_payload(app_one)
@@ -1815,7 +1904,7 @@ def _without_file_contents(value: Any) -> Any:
 
 
 async def _fxbo_get(path: str) -> Any:
-    async with httpx.AsyncClient(timeout=FXBO_HTTP_TIMEOUT) as client:
+    async with _fxbo_client() as client:
         try:
             resp = await _fxbo_http(
                 client, "get", "get",
